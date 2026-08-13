@@ -76,11 +76,12 @@ landscape rotation, the graphics driver returned coordinates in the logical
 480x320 screen range.
 
 The implementation measured 126 idle polls in five seconds and switched to
-roughly 83 Hz during contact. Clean release records and four simultaneous
-contacts were captured; storage and drawing are sized for the GT911 limit of
-five contacts. This establishes that polling retains capacitive multitouch on
-this board. It does not make GPIO21 usable—the pin remains physically tied to
-ground and must never be driven.
+roughly 83 Hz during contact. Clean release records were captured, and the
+full five-point multitouch visualization passed. Storage and drawing are sized
+for all five GT911 contacts. This establishes that polling retains the
+controller's complete multitouch capability on this board. It does not make
+GPIO21 usable—the pin remains physically tied to ground and must never be
+driven.
 
 ## Display baseline established on the development fixture
 

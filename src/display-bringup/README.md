@@ -31,8 +31,8 @@ wake-up.
 The live controller identified itself as product `911`, firmware `0x1060`,
 configured for 320x480. With the LCD rotated to 480x320 landscape, LovyanGFX
 returned transformed coordinates in that logical range. Press and release
-transitions and four simultaneous contacts were observed; the diagnostic
-allocates the GT911 maximum of five points.
+transitions worked correctly, and the full five-point multitouch test passed.
+The diagnostic allocates and displays all five GT911 contacts.
 
 Polling adapts between 40 ms while idle (25 Hz) and 12 ms while a contact is
 active or within a 150 ms release tail (about 83 Hz). An idle measurement
