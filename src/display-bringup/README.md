@@ -27,6 +27,15 @@ scanline readback as unavailable unless a different board revision proves
 otherwise; merely having `getScanLine()` in the graphics API does not establish
 that the panel's readback path works.
 
+## Observed result
+
+The tested fixture produced clean solid fills at both clock rates. At 24 MHz,
+separate erase/draw windows caused conspicuous tearing; composing the old/new
+union into one window improved it, but some tearing and apparent lag remained.
+Keeping that one-window update and raising SPI to 40 MHz made motion much
+smoother, with no residue observed. Use 40 MHz, synchronous writes, no DMA, and
+bounded dirty regions as the initial dashboard baseline. DMA remains untested.
+
 ## Prerequisite factory backup
 
 Before the first upload, make an ignored 4 MiB backup from address zero. The
@@ -63,14 +72,13 @@ Replace `COM6` if Windows assigned a different port:
 ```powershell
 uv tool install --python 3.13 --with pip platformio
 
-C:\Users\foo\AppData\Roaming\uv\tools\platformio\Scripts\platformio.exe run `
-  --project-dir .\src\display-bringup
+platformio run --project-dir .\src\display-bringup
 
-C:\Users\foo\AppData\Roaming\uv\tools\platformio\Scripts\platformio.exe run `
+platformio run `
   --project-dir .\src\display-bringup `
   --target upload --upload-port COM6
 
-C:\Users\foo\AppData\Roaming\uv\tools\platformio\Scripts\platformio.exe device monitor `
+platformio device monitor `
   --port COM6 --baud 115200
 ```
 
@@ -95,5 +103,5 @@ reported by `uv tool dir`.
 - Artifacts appear only after later enabling partial LVGL rendering: inspect
   invalidation bounds and the LCD address window.
 
-Add optimizations one at a time after this baseline passes: partial rendering,
-higher SPI clock, DMA, and finally double buffering.
+Add further optimizations one at a time after this baseline passes: UI-level
+partial rendering, DMA, and finally double buffering where memory permits.

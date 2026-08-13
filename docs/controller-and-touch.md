@@ -39,6 +39,24 @@ Use `vTaskDelayUntil()` or an equivalent blocking timer. Do not redraw the scree
 
 The GT911 documentation requires the INT pin to participate in reset-time I2C-address selection and then become a floating input. Because this board holds it low, it normally selects the `0x5D` address. A driver used in polling mode should not later wait for INT to change.
 
+## Display baseline established on the development fixture
+
+The ST7796 fixture is stable at a 40 MHz SPI write clock with synchronous,
+DMA-free LovyanGFX transfers. Solid fills showed no fixed-pixel or signal-
+integrity defects. A moving-bar stress test established that each changed area
+should be composed in RAM and transmitted as one bounded LCD window; sending
+erase and redraw as separate windows creates a much more visible intermediate
+state.
+
+Some tearing is still possible because LCD scanout and SPI writes are
+asynchronous. The board does not expose the ST7796 TE signal, and repeated
+`Get Scanline` reads returned only zero, so neither hardware nor readback-based
+vertical synchronization is currently available. The practical policy is to
+keep static screen structure in place, update only changed values or geometry,
+avoid large continuously moving regions, and use 40 MHz to shorten each write.
+This was visually much smoother than the otherwise identical 24 MHz test and
+left no residue. DMA is deferred until profiling demonstrates a need.
+
 ## Task and refresh priorities
 
 The preliminary scheduling order is:
