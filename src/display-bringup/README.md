@@ -43,6 +43,21 @@ was 23 us (223 us maximum), versus approximately 2.3 ms of physical transfer
 time. DMA therefore releases CPU time but does not shorten the LCD's scanout
 tear window. Keep bounded one-window updates with either variant.
 
+A second DMA comparison ran three geometries at the same 40 MHz and nominal
+62.5 fps:
+
+| Phase | Mean pixels/window | Estimated RGB565 wire time | Observed rate |
+| --- | ---: | ---: | ---: |
+| Tall moving block | 5,777 | 2,310 us | 62.3 fps |
+| Fast bar, changed edge only | 518 | 207 us | 62.2 fps |
+| Pie gauge, changed-sector bounds | 1,949 | 779 us | 62.2 fps |
+
+The fast bar travels 12 pixels per frame yet transmits only the newly changed
+12x44 strip. This is approximately one-eleventh of the moving block's pixel
+traffic. The pie test illustrates that the transmitted bounding rectangle can
+contain unchanged pixels: optimize window geometry, not only the conceptual
+count of changed pixels.
+
 ## Prerequisite factory backup
 
 Before the first upload, make an ignored 4 MiB backup from address zero. The

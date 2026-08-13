@@ -66,6 +66,29 @@ tearing. The implementation must wait before buffer reuse and release the
 display transaction promptly after `dmaBusy()` clears. Retain a synchronous
 build configuration as the diagnostic reference.
 
+At RGB565 and 40 MHz, raw payload time is approximately 0.4 us per transmitted
+pixel, plus address-window and driver overhead. A geometry comparison at
+62.2-62.3 fps measured mean windows of 5,777 pixels for a tall moving block,
+518 pixels for a fast edge-updated bar graph, and 1,949 pixels for a changed
+pie-gauge sector. Their theoretical payload times are about 2.31 ms, 0.21 ms,
+and 0.78 ms respectively.
+
+Dashboard widgets should therefore be designed around compact dirty windows:
+
+- update only the leading-edge strip of a bar rather than repainting its full
+  filled area;
+- keep numeric fields fixed-size and repaint only their value cell;
+- avoid large moving objects over detailed backgrounds;
+- split distant changes into separate compact windows when the unused area in
+  one combined bounding rectangle would cost more than the extra window
+  commands;
+- merge nearby changes when many tiny windows would make command overhead
+  dominant.
+
+A small number of logically changed pixels is not automatically cheap. SPI LCD
+controllers accept rectangular windows, so sparse changes spread across a
+large rectangle can still require transmitting every pixel in that rectangle.
+
 ## Task and refresh priorities
 
 The preliminary scheduling order is:
