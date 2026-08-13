@@ -117,6 +117,36 @@ Two environments are intentionally retained:
 
 - `esp32-3248s035c` is the 40 MHz synchronous reference;
 - `esp32-3248s035c-dma` is the 40 MHz asynchronous DMA comparison.
+- `esp32-3248s035c-dma-80mhz-experimental` is an unrated 80 MHz stress test;
+  it is not the supported dashboard configuration unless extended testing
+  establishes margin on the final production board.
+
+## SPI clock limits
+
+The original ESP32 can clock SPI2 at 80 MHz when its dedicated IO_MUX pins are
+used. This board uses that exact set: GPIO15 CS, GPIO14 SCLK, GPIO12 MISO, and
+GPIO13 MOSI. Espressif documents 80 MHz for IO_MUX routing and 40 MHz for the
+GPIO-matrix path.
+
+The LCD controller is the limiting specification. The ST7796S V1.0 data sheet
+lists a 66 ns minimum 4-wire serial write cycle (about 15.15 MHz), including
+15 ns minimum high and low clock durations under its stated test conditions.
+Both the proven 40 MHz setting and the 80 MHz experiment therefore exceed the
+controller's guaranteed timing; 80 MHz is not a rated operating point merely
+because the ESP32 can generate it.
+
+The 80 MHz variant completed one 64-second observed firmware cycle without a
+reset or logged transport error: 936 moving-block frames at 62.4 fps, 936 fast
+bar frames at 62.4 fps, and 935 pie-gauge frames at 62.3 fps. Estimated payload
+times were 1,155 us, 103 us, and 389 us respectively. This does not detect
+incorrect pixels accepted by LCD GRAM. Clean solid fills and animations must
+be judged visually, followed by a longer hot/cold and supply-voltage test
+before changing the supported 40 MHz default.
+
+References:
+
+- [Espressif ESP32 SPI master: GPIO matrix and IO_MUX](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32/api-reference/peripherals/spi_master.html#gpio-matrix-and-io-mux)
+- [ST7796S V1.0 controller data sheet](https://www.displayfuture.com/Display/datasheet/controller/ST7796s.pdf)
 
 ## Visual interpretation
 

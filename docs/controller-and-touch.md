@@ -89,6 +89,22 @@ A small number of logically changed pixels is not automatically cheap. SPI LCD
 controllers accept rectangular windows, so sparse changes spread across a
 large rectangle can still require transmitting every pixel in that rectangle.
 
+### SPI clock margin
+
+ESP32 SPI2 can generate 80 MHz on this board because the LCD is routed through
+the dedicated IO_MUX pins: GPIO15 CS, GPIO14 SCLK, GPIO12 MISO, and GPIO13
+MOSI. However, the ST7796S V1.0 specification gives a 66 ns minimum 4-wire
+serial write cycle, equivalent to approximately 15.15 MHz. Thus 40 MHz is
+already an empirically validated controller overclock, and 80 MHz is an
+explicit stress-test mode rather than a production rating.
+
+One 64-second 80 MHz DMA cycle ran without reset or logged transfer failure and
+halved the calculated pixel payload times relative to 40 MHz. Software cannot
+confirm that every color bit reached LCD GRAM correctly, so acceptance still
+requires visual solid-color/animation inspection and extended testing across
+vehicle supply, board temperature, and manufacturing samples. Keep 40 MHz as
+the supported baseline until that evidence exists.
+
 ## Task and refresh priorities
 
 The preliminary scheduling order is:
