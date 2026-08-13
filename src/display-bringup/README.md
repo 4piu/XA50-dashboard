@@ -4,10 +4,10 @@ This firmware is a minimal diagnostic for the existing Sunton-style
 ESP32-3248S035C development fixture. It intentionally excludes LVGL, touch,
 CAN, SD, Wi-Fi, and Bluetooth.
 
-The baseline uses:
+The staged diagnostic currently uses:
 
 - ST7796 at 480x320 landscape;
-- 24 MHz SPI;
+- 40 MHz SPI (after a clean 24 MHz baseline);
 - synchronous LovyanGFX writes;
 - DMA disabled;
 - full-screen solid fills followed by a moving-bar test whose old/new union is
@@ -15,6 +15,17 @@ The baseline uses:
 
 This isolates the panel and basic SPI path from multi-window update artifacts,
 dirty-region invalidation, and DMA-buffer lifetime errors.
+
+At startup, the firmware also samples the ST7796 `Get Scanline` command for
+500 ms and reports the observed range over serial. This readback probe is
+finished before the visual tests begin and therefore does not affect their
+timing. If it is reliable, later firmware can synchronize dirty-region writes
+without requiring a routed TE pin.
+
+On the current ESP32-3248S035C fixture, all 50 samples returned zero. Treat
+scanline readback as unavailable unless a different board revision proves
+otherwise; merely having `getScanLine()` in the graphics API does not establish
+that the panel's readback path works.
 
 ## Prerequisite factory backup
 

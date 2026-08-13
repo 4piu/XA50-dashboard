@@ -118,7 +118,10 @@ void drawMovingBarBackground() {
   display.fillScreen(kBackground);
   display.setTextColor(TFT_BLACK, kBackground);
   display.setTextDatum(textdatum_t::top_center);
-  display.drawString("ONE WINDOW / NO DMA / 24 MHz", display.width() / 2, 12);
+  char label[48];
+  snprintf(label, sizeof(label), "ONE WINDOW / NO DMA / %lu MHz",
+           static_cast<unsigned long>(board::kSpiWriteHz / 1000000U));
+  display.drawString(label, display.width() / 2, 12);
   display.drawRect(8, kBarY - 2, display.width() - 16, kBarHeight + 4,
                    TFT_DARKGREY);
 }
@@ -197,6 +200,27 @@ void updateMovingBarTest(uint32_t now) {
   ++frames;
 }
 
+void probeScanlineReadback() {
+  int minimum = INT_MAX;
+  int maximum = INT_MIN;
+  int changes = 0;
+  int previous = -1;
+
+  for (int sample = 0; sample < 50; ++sample) {
+    const int scanline = display.getScanLine();
+    minimum = min(minimum, scanline);
+    maximum = max(maximum, scanline);
+    if (previous >= 0 && scanline != previous) {
+      ++changes;
+    }
+    previous = scanline;
+    delay(10);
+  }
+
+  Serial.printf("scanline readback: min=%d max=%d changes=%d/49\n", minimum,
+                maximum, changes);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(250);
@@ -214,6 +238,7 @@ void setup() {
   digitalWrite(board::kLcdBacklight, HIGH);
 
   Serial.printf("logical display: %d x %d\n", display.width(), display.height());
+  probeScanlineReadback();
   beginSolidTest();
 }
 
