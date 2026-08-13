@@ -1,0 +1,62 @@
+# Controller, display, CAN, and touch notes
+
+## Current direction
+
+The first embedded implementation candidate is an ESP32 display board. The existing ESP32-3248S035C with ESP32-D0WDQ6, ST7796 480x320 LCD, GT911 capacitive touch, micro-SD, CH340C, 8002A audio amplifier, Wi-Fi, and Bluetooth is retained as a development fixture. A newer USB-C board is preferred for the installed dashboard; its exact MCU, schematic, exposed pins, display bus, touch interrupt, and power behavior must be verified before freezing the carrier design.
+
+The ESP32 has a native TWAI controller, so an MCP2515 is unnecessary on this target. The tested board exposes the following useful pins:
+
+| Function | GPIO | Status |
+| --- | ---: | --- |
+| TWAI TX | 22 | Output-capable and exposed |
+| TWAI RX | 35 | Input-only and exposed; suitable for CAN RX |
+| GT911 interrupt | 21 | MCU and header routing verified, but the touch-controller INT signal is grounded by this board revision's PCB error |
+
+The intended allocation on this board is therefore GPIO22 for TWAI TX and GPIO35 for TWAI RX. GPIO21 is reserved for touch on a corrected/new board and must not also be assigned to CAN.
+
+For an always-powered prototype, a TCAN3404-Q1 is a good 3.3 V single-supply transceiver. A permanently installed, hard-power-gated design benefits more from a transceiver with a battery-domain supply, remote wake, and an inhibit output; see [OBD power and shutdown](obd-power-and-shutdown.md). Neither arrangement adds a 120-ohm terminator at the OBD tap.
+
+## GT911 polling on the existing fixture
+
+The current capacitive board routes GT911 INT to ground. It can be used without PCB modification by placing the driver explicitly in polling mode and not attaching GPIO21 as an interrupt.
+
+Polling must be a delayed task, never a tight loop. A useful adaptive schedule is:
+
+- idle: 20-25 Hz, or one poll every 40-50 ms;
+- contact active: 60-100 Hz, or one poll every 10-16 ms;
+- release tail: remain at the active rate for about 150 ms, then return to idle.
+
+An idle interval of 40 ms gives approximately 20 ms average and 40 ms worst-case initial detection latency. That is acceptable for occasional dashboard controls. Faster polling after the first contact keeps dragging and repeated input smooth.
+
+Each polling iteration should:
+
+1. Read the GT911 coordinate/status register at `0x814E`.
+2. If the data-ready bit is set, read the reported touch points.
+3. Clear the ready flag after consuming the coordinates.
+4. Notify the UI task and block until the next scheduled interval.
+
+Use `vTaskDelayUntil()` or an equivalent blocking timer. Do not redraw the screen from the polling loop; submit input events and invalidate only affected UI regions. I2C at 400 kbit/s is adequate.
+
+The GT911 documentation requires the INT pin to participate in reset-time I2C-address selection and then become a floating input. Because this board holds it low, it normally selects the `0x5D` address. A driver used in polling mode should not later wait for INT to change.
+
+## Task and refresh priorities
+
+The preliminary scheduling order is:
+
+| Work | Relative priority | Initial policy |
+| --- | --- | --- |
+| CAN/ISO-TP acquisition | High | Fixed, bounded diagnostic schedule |
+| Decode and sample publication | Medium-high | Never blocked by rendering or logging |
+| Touch | Medium | 20-25 Hz idle, 60-100 Hz during contact |
+| Display | Medium | 20-30 Hz maximum, dirty regions rather than full-screen redraw |
+| SD logging | Low | Buffered and bounded; flush deliberately before power-off |
+| Wi-Fi/BLE | Low | Disabled until a feature requires it |
+
+The ESP32 chip's sleep-current specification is not the sleep current of the complete display board. The regulator, USB-UART bridge, power LED, LCD, backlight circuit, touch controller, SD pull-ups, and audio circuit must all be included in a measured board-level budget.
+
+## References
+
+- [Sunton ESP32-3248S035R/C pin map and GT911 board error](https://esp3d.io/esp3d-tft/version_1x/hardware/esp32/sunton-35-3248/)
+- [GT911 programming guide](https://www.orientdisplay.com/wp-content/uploads/2020/10/GT911-1.pdf)
+- [ESP32 series data sheet](https://documentation.espressif.com/esp32_datasheet_en.html)
+- [TCAN3404-Q1 product page and data sheet](https://www.ti.com/product/TCAN3404-Q1)

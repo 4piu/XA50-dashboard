@@ -25,11 +25,13 @@ Acquisition schedules transactions, validates ISO-TP/UDS and the response endpoi
 - No request is retried in a burst; rate control waits for completion and backs off.
 - Last values are never presented as current after their configured freshness deadline.
 - Application shutdown cancels acquisition, closes the adapter deterministically, and does not leave a diagnostic keep-alive running.
+- The loss of a single diagnostic response is not treated as proof of IG-OFF; transport failure and vehicle state remain distinct.
+- Once shutdown is committed, the application stops all diagnostic requests before flushing storage and releasing the hardware power hold.
 
 ## Candidate components
 
 - `profile`: validates and loads the curated XA50 JSON contract.
-- `transport`: PCAN, SocketCAN/ISO-TP, or MCU bridge backend.
+- `transport`: ESP32 TWAI, PCAN, SocketCAN/ISO-TP, or MCU bridge backend.
 - `acquisition`: strict Hybrid Control session and `F301`/`F302` polling state machines.
 - `store`: latest sample plus bounded history and health counters.
 - `ui`: dashboard views independent of bus libraries.
