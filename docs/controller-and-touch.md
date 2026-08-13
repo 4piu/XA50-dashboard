@@ -65,6 +65,23 @@ Use `vTaskDelayUntil()` or an equivalent blocking timer. Do not redraw the scree
 
 The GT911 documentation requires the INT pin to participate in reset-time I2C-address selection and then become a floating input. Because this board holds it low, it normally selects the `0x5D` address. A driver used in polling mode should not later wait for INT to change.
 
+### Fixture validation
+
+The development fixture now has a working polling implementation in the
+display bring-up firmware. Its verified wiring is I2C1 SDA GPIO33, SCL GPIO32,
+reset GPIO25, with the grounded GPIO21 interrupt omitted from the software
+configuration. The controller responds at `0x5D` and reported product `911`,
+firmware `0x1060`, and a configured 320x480 sensor area. After the LCD's
+landscape rotation, the graphics driver returned coordinates in the logical
+480x320 screen range.
+
+The implementation measured 126 idle polls in five seconds and switched to
+roughly 83 Hz during contact. Clean release records and four simultaneous
+contacts were captured; storage and drawing are sized for the GT911 limit of
+five contacts. This establishes that polling retains capacitive multitouch on
+this board. It does not make GPIO21 usable—the pin remains physically tied to
+ground and must never be driven.
+
 ## Display baseline established on the development fixture
 
 The ST7796 fixture is stable at an 80 MHz SPI write clock with asynchronous

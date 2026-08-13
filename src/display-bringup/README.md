@@ -1,8 +1,9 @@
 # ESP32-3248S035C display bring-up
 
 This firmware is a minimal diagnostic for the existing Sunton-style
-ESP32-3248S035C development fixture. It intentionally excludes LVGL, touch,
-CAN, SD, Wi-Fi, and Bluetooth.
+ESP32-3248S035C development fixture. It intentionally excludes LVGL, CAN, SD,
+Wi-Fi, and Bluetooth. Separate build profiles exercise either the LCD or its
+GT911 capacitive touch controller without adding an application framework.
 
 The staged diagnostic currently uses:
 
@@ -16,6 +17,29 @@ The staged diagnostic currently uses:
 The fixture's front RGB LED is also initialized as active-low PWM on GPIO
 4/16/17 for red/green/blue. The public driver accepts conventional intensities
 (`0` off, `255` maximum) and starts dark; it does not delay the display test.
+
+## Touch diagnostic
+
+The `esp32-3248s035c-touch` environment replaces the repeating LCD stress
+sequence with a polled GT911 diagnostic. The verified fixture wiring is I2C1
+SDA GPIO33, SCL GPIO32, reset GPIO25, address `0x5D`, at 400 kHz. The nominal
+GPIO21 interrupt is deliberately configured as absent because this PCB
+revision ties the GT911 INT net to ground. This both forces register polling
+and prevents the software from attempting to drive the grounded line during
+wake-up.
+
+The live controller identified itself as product `911`, firmware `0x1060`,
+configured for 320x480. With the LCD rotated to 480x320 landscape, LovyanGFX
+returned transformed coordinates in that logical range. Press and release
+transitions and four simultaneous contacts were observed; the diagnostic
+allocates the GT911 maximum of five points.
+
+Polling adapts between 40 ms while idle (25 Hz) and 12 ms while a contact is
+active or within a 150 ms release tail (about 83 Hz). An idle measurement
+produced 126 polls in five seconds. Each contact is shown as a colored
+crosshair and rate-limited coordinate records are written to the 115200-baud
+serial console. Touch polling runs from the nonblocking main loop; it does not
+busy-wait or require an interrupt.
 
 This isolates the panel and basic SPI path from multi-window update artifacts,
 dirty-region invalidation, and DMA-buffer lifetime errors.
@@ -130,6 +154,16 @@ Three environments are intentionally retained:
 - `esp32-3248s035c` is the 40 MHz synchronous reference;
 - `esp32-3248s035c-dma` is the accepted 80 MHz DMA default for this fixture;
 - `esp32-3248s035c-dma-40mhz` is the 40 MHz DMA fallback.
+
+The additional `esp32-3248s035c-touch` environment is the 80 MHz DMA touch
+diagnostic. Build and upload it explicitly:
+
+```powershell
+platformio run `
+  --project-dir .\src\display-bringup `
+  --environment esp32-3248s035c-touch `
+  --target upload --upload-port COM6
+```
 
 ## SPI clock limits
 

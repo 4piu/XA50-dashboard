@@ -5,6 +5,10 @@
 #define LCD_USE_DMA 0
 #endif
 
+#ifndef TOUCH_DIAGNOSTIC
+#define TOUCH_DIAGNOSTIC 0
+#endif
+
 namespace board {
 constexpr int kLcdMosi = 13;
 constexpr int kLcdMiso = 12;
@@ -15,6 +19,14 @@ constexpr int kLcdBacklight = 27;
 constexpr int kRgbLedRed = 4;
 constexpr int kRgbLedGreen = 16;
 constexpr int kRgbLedBlue = 17;
+#if TOUCH_DIAGNOSTIC
+constexpr int kTouchSda = 33;
+constexpr int kTouchScl = 32;
+constexpr int kTouchReset = 25;
+constexpr int kTouchI2cPort = 1;
+constexpr int kTouchI2cAddress = 0x5D;
+constexpr uint32_t kTouchI2cHz = 400000;
+#endif
 constexpr int kRgbLedRedPwmChannel = 13;
 constexpr int kRgbLedGreenPwmChannel = 14;
 constexpr int kRgbLedBluePwmChannel = 15;
@@ -69,12 +81,54 @@ class BoardDisplay final : public lgfx::LGFX_Device {
       panel_.config(config);
     }
 
+#if TOUCH_DIAGNOSTIC
+    {
+      auto config = touch_.config();
+      config.x_min = 0;
+      config.x_max = board::kNativeWidth - 1;
+      config.y_min = 0;
+      config.y_max = board::kNativeHeight - 1;
+      config.bus_shared = false;
+      config.offset_rotation = 0;
+      // This fixture's GT911 INT trace is tied to ground. Leaving pin_int
+      // disconnected in software forces polling and, critically, prevents
+      // the driver from ever attempting to drive the physical line.
+      config.pin_int = -1;
+      config.pin_rst = board::kTouchReset;
+      config.i2c_port = board::kTouchI2cPort;
+      config.i2c_addr = board::kTouchI2cAddress;
+      config.freq = board::kTouchI2cHz;
+      config.pin_sda = board::kTouchSda;
+      config.pin_scl = board::kTouchScl;
+      touch_.config(config);
+      panel_.setTouch(&touch_);
+    }
+#endif
+
     setPanel(&panel_);
   }
+
+#if TOUCH_DIAGNOSTIC
+  bool initTouchController() { return touch_.init(); }
+
+  int touchAddress() const { return touch_.config().i2c_addr; }
+
+  bool readTouchRegister(uint16_t reg, uint8_t* data, size_t length) const {
+    const uint8_t address[] = {static_cast<uint8_t>(reg >> 8),
+                               static_cast<uint8_t>(reg)};
+    return lgfx::i2c::transactionWriteRead(
+               board::kTouchI2cPort, touchAddress(), address,
+               sizeof(address), data, length, board::kTouchI2cHz)
+        .has_value();
+  }
+#endif
 
  private:
   lgfx::Bus_SPI bus_;
   lgfx::Panel_ST7796 panel_;
+#if TOUCH_DIAGNOSTIC
+  lgfx::Touch_GT911 touch_;
+#endif
 };
 
 BoardDisplay display;
@@ -114,14 +168,24 @@ class ActiveLowRgbLed final {
 
 ActiveLowRgbLed status_led;
 
+#if TOUCH_DIAGNOSTIC
+enum class TestMode : uint8_t {
+  kTouch = 0,
+};
+#else
 enum class TestMode : uint8_t {
   kSolid = 0,
   kMovingBar = 1,
   kFastBarGraph = 2,
   kPieGauge = 3,
 };
+#endif
 
+#if TOUCH_DIAGNOSTIC
+TestMode mode = TestMode::kTouch;
+#else
 TestMode mode = TestMode::kSolid;
+#endif
 uint32_t mode_started_ms = 0;
 uint32_t last_frame_ms = 0;
 uint32_t frames = 0;
@@ -135,6 +199,26 @@ int previous_fast_fill = 0;
 int fast_bar_direction = 1;
 int previous_pie_phase = 0;
 int pie_direction = 1;
+
+#if TOUCH_DIAGNOSTIC
+constexpr uint32_t kTouchIdlePollMs = 40;
+constexpr uint32_t kTouchActivePollMs = 12;
+constexpr uint32_t kTouchReleaseTailMs = 150;
+constexpr size_t kTouchPointCapacity = 5;
+constexpr int kTouchMarkerRadius = 12;
+constexpr uint16_t kTouchBackground = 0x10A2;
+constexpr uint16_t kTouchGrid = 0x528A;
+constexpr uint16_t kTouchMarkerColors[kTouchPointCapacity] = {
+    TFT_CYAN, TFT_YELLOW, TFT_MAGENTA, TFT_GREEN, TFT_ORANGE};
+
+uint32_t next_touch_poll_ms = 0;
+uint32_t last_touch_active_ms = 0;
+uint32_t touch_poll_count = 0;
+uint32_t touch_event_count = 0;
+uint32_t last_touch_report_ms = 0;
+uint8_t previous_touch_count = 0;
+lgfx::touch_point_t previous_touch_points[kTouchPointCapacity];
+#endif
 
 constexpr uint32_t kSolidDurationMs = 1500;
 constexpr uint32_t kBarDurationMs = 15000;
@@ -195,9 +279,11 @@ const uint16_t kSolidColors[] = {
 
 size_t solid_index = 0;
 
+#if !TOUCH_DIAGNOSTIC
 void beginSolidTest();
 void beginFastBarGraphTest();
 void beginPieGaugeTest();
+#endif
 
 void finishDmaTransfer(bool wait) {
   if (!dma_transaction_open) {
@@ -264,6 +350,7 @@ void reportFrameStats(const char* name, uint32_t elapsed_ms) {
       static_cast<unsigned long>(submit_us_max));
 }
 
+#if !TOUCH_DIAGNOSTIC
 void beginSolidTest() {
   finishDmaTransfer(true);
   mode = TestMode::kSolid;
@@ -528,6 +615,108 @@ void updatePieGaugeTest(uint32_t now) {
   }
   previous_pie_phase = phase;
 }
+#endif
+
+#if TOUCH_DIAGNOSTIC
+void reportTouchIdentity() {
+  uint8_t identity[11] = {};
+  if (!display.readTouchRegister(0x8140, identity, sizeof(identity))) {
+    Serial.println("GT911 identity read failed");
+    return;
+  }
+  char product[5] = {};
+  memcpy(product, identity, 4);
+  const uint16_t firmware = identity[4] | (identity[5] << 8);
+  const uint16_t x_resolution = identity[6] | (identity[7] << 8);
+  const uint16_t y_resolution = identity[8] | (identity[9] << 8);
+  Serial.printf(
+      "GT911 product=%s firmware=0x%04X configured=%ux%u vendor=0x%02X\n",
+      product, firmware, x_resolution, y_resolution, identity[10]);
+}
+
+void drawTouchBackground() {
+  display.fillScreen(kTouchBackground);
+  for (int x = 0; x < display.width(); x += 40) {
+    display.drawFastVLine(x, 0, display.height(), kTouchGrid);
+  }
+  for (int y = 0; y < display.height(); y += 40) {
+    display.drawFastHLine(0, y, display.width(), kTouchGrid);
+  }
+  display.setTextColor(TFT_WHITE, kTouchBackground);
+  display.setTextDatum(textdatum_t::top_center);
+  display.drawString("GT911 POLLING / DRAW WITH UP TO 5 FINGERS",
+                     display.width() / 2, 10);
+  display.setTextDatum(textdatum_t::bottom_center);
+  display.drawString("SDA 33 / SCL 32 / RST 25 / INT UNUSED",
+                     display.width() / 2, display.height() - 8);
+}
+
+void eraseTouchMarker(const lgfx::touch_point_t& point) {
+  display.fillCircle(point.x, point.y, kTouchMarkerRadius + 1,
+                     kTouchBackground);
+  // The diagnostic grid is deliberately not restored under erased markers.
+  // This makes each bounded update a single small LCD operation.
+}
+
+void drawTouchMarker(const lgfx::touch_point_t& point, size_t index) {
+  const uint16_t color = kTouchMarkerColors[index % kTouchPointCapacity];
+  display.fillCircle(point.x, point.y, kTouchMarkerRadius, color);
+  display.drawCircle(point.x, point.y, kTouchMarkerRadius, TFT_WHITE);
+  display.drawLine(point.x - 5, point.y, point.x + 5, point.y, TFT_BLACK);
+  display.drawLine(point.x, point.y - 5, point.x, point.y + 5, TFT_BLACK);
+}
+
+void updateTouchDiagnostic(uint32_t now) {
+  if (static_cast<int32_t>(now - next_touch_poll_ms) < 0) {
+    return;
+  }
+
+  finishDmaTransfer(true);
+  lgfx::touch_point_t points[kTouchPointCapacity];
+  const uint8_t count = display.getTouch(points, kTouchPointCapacity);
+  const uint8_t old_count = previous_touch_count;
+  ++touch_poll_count;
+
+  for (uint8_t i = 0; i < old_count; ++i) {
+    eraseTouchMarker(previous_touch_points[i]);
+  }
+  for (uint8_t i = 0; i < count; ++i) {
+    drawTouchMarker(points[i], i);
+    previous_touch_points[i] = points[i];
+  }
+  if (count > 0) {
+    last_touch_active_ms = now;
+    ++touch_event_count;
+    if (now - last_touch_report_ms >= 50 || count != old_count) {
+      Serial.printf("touch count=%u", static_cast<unsigned>(count));
+      for (uint8_t i = 0; i < count; ++i) {
+        Serial.printf(" id=%u x=%d y=%d size=%u",
+                      static_cast<unsigned>(points[i].id), points[i].x,
+                      points[i].y, static_cast<unsigned>(points[i].size));
+      }
+      Serial.println();
+      last_touch_report_ms = now;
+    }
+  } else if (old_count != 0) {
+    Serial.println("touch released");
+  }
+  previous_touch_count = count;
+
+  if (now - mode_started_ms >= 5000) {
+    Serial.printf("touch polls=%lu active_samples=%lu\n",
+                  static_cast<unsigned long>(touch_poll_count),
+                  static_cast<unsigned long>(touch_event_count));
+    touch_poll_count = 0;
+    touch_event_count = 0;
+    mode_started_ms = now;
+  }
+
+  const bool active_rate =
+      count > 0 || now - last_touch_active_ms < kTouchReleaseTailMs;
+  next_touch_poll_ms = now +
+                       (active_rate ? kTouchActivePollMs : kTouchIdlePollMs);
+}
+#endif
 
 void probeScanlineReadback() {
   int minimum = INT_MAX;
@@ -570,9 +759,32 @@ void setup() {
 
   Serial.printf("logical display: %d x %d\n", display.width(), display.height());
   Serial.println("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
+#if TOUCH_DIAGNOSTIC
+  const bool touch_ready = display.initTouchController();
+  Serial.printf(
+      "GT911: %s; I2C%d SDA=%d SCL=%d RST=%d address=0x%02X; polling\n",
+      touch_ready ? "ready" : "NOT FOUND", board::kTouchI2cPort,
+      board::kTouchSda, board::kTouchScl, board::kTouchReset,
+      display.touchAddress());
+  if (touch_ready) {
+    reportTouchIdentity();
+  }
+  drawTouchBackground();
+  mode_started_ms = millis();
+  last_touch_active_ms = millis() - kTouchReleaseTailMs;
+  next_touch_poll_ms = millis();
+  if (!touch_ready) {
+    display.setTextDatum(textdatum_t::middle_center);
+    display.setTextColor(TFT_RED, kTouchBackground);
+    display.drawString("GT911 NOT FOUND - CHECK SERIAL", display.width() / 2,
+                       display.height() / 2);
+    status_led.setRgb(32, 0, 0);
+  }
+#else
   initializePiePhaseMap();
   probeScanlineReadback();
   beginSolidTest();
+#endif
 }
 
 void loop() {
@@ -581,6 +793,11 @@ void loop() {
   finishDmaTransfer(false);
   const uint32_t now = millis();
   switch (mode) {
+#if TOUCH_DIAGNOSTIC
+    case TestMode::kTouch:
+      updateTouchDiagnostic(now);
+      break;
+#else
     case TestMode::kSolid:
       updateSolidTest(now);
       break;
@@ -593,6 +810,7 @@ void loop() {
     case TestMode::kPieGauge:
       updatePieGaugeTest(now);
       break;
+#endif
   }
   delay(1);
 }
