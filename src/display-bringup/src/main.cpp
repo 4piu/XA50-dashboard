@@ -12,6 +12,14 @@ constexpr int kLcdSclk = 14;
 constexpr int kLcdCs = 15;
 constexpr int kLcdDc = 2;
 constexpr int kLcdBacklight = 27;
+constexpr int kRgbLedRed = 4;
+constexpr int kRgbLedGreen = 16;
+constexpr int kRgbLedBlue = 17;
+constexpr int kRgbLedRedPwmChannel = 13;
+constexpr int kRgbLedGreenPwmChannel = 14;
+constexpr int kRgbLedBluePwmChannel = 15;
+constexpr uint32_t kRgbLedPwmHz = 5000;
+constexpr uint8_t kRgbLedPwmBits = 8;
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
 constexpr uint32_t kSpiReadHz = 16000000;
 constexpr bool kUseDma = LCD_USE_DMA != 0;
@@ -70,6 +78,41 @@ class BoardDisplay final : public lgfx::LGFX_Device {
 };
 
 BoardDisplay display;
+
+class ActiveLowRgbLed final {
+ public:
+  void begin() {
+    configureChannel(board::kRgbLedRed, board::kRgbLedRedPwmChannel);
+    configureChannel(board::kRgbLedGreen, board::kRgbLedGreenPwmChannel);
+    configureChannel(board::kRgbLedBlue, board::kRgbLedBluePwmChannel);
+    setRgb(0, 0, 0);
+  }
+
+  // Inputs are conventional light intensities: 0 is off and 255 is maximum.
+  // PWM duty is inverted because each LED cathode is driven by its GPIO.
+  void setRgb(uint8_t red, uint8_t green, uint8_t blue) {
+    ledcWrite(board::kRgbLedRedPwmChannel, invert(red));
+    ledcWrite(board::kRgbLedGreenPwmChannel, invert(green));
+    ledcWrite(board::kRgbLedBluePwmChannel, invert(blue));
+  }
+
+  void off() { setRgb(0, 0, 0); }
+
+ private:
+  static uint8_t invert(uint8_t intensity) { return 255U - intensity; }
+
+  static void configureChannel(int pin, int channel) {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, HIGH);
+    ledcSetup(channel, board::kRgbLedPwmHz, board::kRgbLedPwmBits);
+    // Establish the inactive duty before connecting PWM to avoid a bright
+    // startup flash on this common-anode, active-low LED.
+    ledcWrite(channel, 255);
+    ledcAttachPin(pin, channel);
+  }
+};
+
+ActiveLowRgbLed status_led;
 
 enum class TestMode : uint8_t {
   kSolid = 0,
@@ -152,6 +195,7 @@ const uint16_t kSolidColors[] = {
 
 size_t solid_index = 0;
 
+void beginSolidTest();
 void beginFastBarGraphTest();
 void beginPieGaugeTest();
 
@@ -517,6 +561,7 @@ void setup() {
 
   pinMode(board::kLcdBacklight, OUTPUT);
   digitalWrite(board::kLcdBacklight, LOW);
+  status_led.begin();
 
   display.init();
   display.setRotation(1);
@@ -524,6 +569,7 @@ void setup() {
   digitalWrite(board::kLcdBacklight, HIGH);
 
   Serial.printf("logical display: %d x %d\n", display.width(), display.height());
+  Serial.println("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
   initializePiePhaseMap();
   probeScanlineReadback();
   beginSolidTest();

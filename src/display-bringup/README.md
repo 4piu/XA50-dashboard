@@ -13,6 +13,10 @@ The staged diagnostic currently uses:
 - full-screen solid fills followed by a moving-bar test whose old/new union is
   composed in RAM and sent as one LCD pixel window.
 
+The fixture's front RGB LED is also initialized as active-low PWM on GPIO
+4/16/17 for red/green/blue. The public driver accepts conventional intensities
+(`0` off, `255` maximum) and starts dark; it does not delay the display test.
+
 This isolates the panel and basic SPI path from multi-window update artifacts,
 dirty-region invalidation, and DMA-buffer lifetime errors.
 

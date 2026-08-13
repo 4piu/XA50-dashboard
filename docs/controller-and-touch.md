@@ -16,6 +16,32 @@ The intended allocation on this board is therefore GPIO22 for TWAI TX and GPIO35
 
 For an always-powered prototype, a TCAN3404-Q1 is a good 3.3 V single-supply transceiver. A permanently installed, hard-power-gated design benefits more from a transceiver with a battery-domain supply, remote wake, and an inhibit output; see [OBD power and shutdown](obd-power-and-shutdown.md). Neither arrangement adds a 120-ohm terminator at the OBD tap.
 
+## On-board RGB LED
+
+The six-pin front LED on the existing fixture was traced and visually verified
+as a three-channel, active-low RGB LED:
+
+| Color | GPIO | On level |
+| --- | ---: | --- |
+| Red | 4 | Low |
+| Green | 16 | Low |
+| Blue | 17 | Low |
+
+The display bring-up firmware provides a conventional RGB intensity interface
+and performs the active-low inversion internally. It reserves LEDC PWM
+channels 13-15 at 5 kHz with 8-bit intensity, initializes every channel off,
+and adds no startup identification animation or delay. Useful eventual roles
+include a dim fault/connection indicator or an installation diagnostic, but
+the screen should remain the primary status interface.
+
+This LED consumes three output-capable GPIOs for one nonessential function.
+GPIO16 and GPIO17 are also common UART2 choices, so this matters more than the
+LED itself. If the installed design needs those pins, isolate the LED channels
+by removing the LED package or its three channel resistors after tracing the
+specific PCB revision. Then verify that the freed pads are open-circuit before
+reassigning the GPIOs. Do not assume that the planned USB-C board uses the same
+LED or routing.
+
 ## GT911 polling on the existing fixture
 
 The current capacitive board routes GT911 INT to ground. It can be used without PCB modification by placing the driver explicitly in polling mode and not attaching GPIO21 as an interrupt.
