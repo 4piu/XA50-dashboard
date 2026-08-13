@@ -1,0 +1,208 @@
+#include <Arduino.h>
+#include <LovyanGFX.hpp>
+
+namespace board {
+constexpr int kLcdMosi = 13;
+constexpr int kLcdMiso = 12;
+constexpr int kLcdSclk = 14;
+constexpr int kLcdCs = 15;
+constexpr int kLcdDc = 2;
+constexpr int kLcdBacklight = 27;
+constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
+constexpr uint32_t kSpiReadHz = 16000000;
+constexpr int kNativeWidth = 320;
+constexpr int kNativeHeight = 480;
+}  // namespace board
+
+class BoardDisplay final : public lgfx::LGFX_Device {
+ public:
+  BoardDisplay() {
+    {
+      auto config = bus_.config();
+      config.spi_host = SPI2_HOST;
+      config.spi_mode = 0;
+      config.freq_write = board::kSpiWriteHz;
+      config.freq_read = board::kSpiReadHz;
+      config.spi_3wire = false;
+      config.use_lock = true;
+      config.dma_channel = 0;  // Keep the first test synchronous and DMA-free.
+      config.pin_sclk = board::kLcdSclk;
+      config.pin_mosi = board::kLcdMosi;
+      config.pin_miso = board::kLcdMiso;
+      config.pin_dc = board::kLcdDc;
+      bus_.config(config);
+      panel_.setBus(&bus_);
+    }
+
+    {
+      auto config = panel_.config();
+      config.pin_cs = board::kLcdCs;
+      config.pin_rst = -1;
+      config.pin_busy = -1;
+      config.memory_width = board::kNativeWidth;
+      config.memory_height = board::kNativeHeight;
+      config.panel_width = board::kNativeWidth;
+      config.panel_height = board::kNativeHeight;
+      config.offset_x = 0;
+      config.offset_y = 0;
+      config.offset_rotation = 0;
+      config.readable = true;
+      config.invert = true;
+      config.rgb_order = false;
+      config.dlen_16bit = false;
+      config.bus_shared = false;
+      panel_.config(config);
+    }
+
+    setPanel(&panel_);
+  }
+
+ private:
+  lgfx::Bus_SPI bus_;
+  lgfx::Panel_ST7796 panel_;
+};
+
+BoardDisplay display;
+
+enum class TestMode : uint8_t {
+  kSolid = 0,
+  kMovingBar = 1,
+};
+
+TestMode mode = TestMode::kSolid;
+uint32_t mode_started_ms = 0;
+uint32_t last_frame_ms = 0;
+uint32_t frames = 0;
+int previous_bar_x = -1;
+
+constexpr uint32_t kSolidDurationMs = 1500;
+constexpr uint32_t kBarDurationMs = 20000;
+constexpr uint32_t kFrameIntervalMs = 16;
+constexpr int kBarWidth = 30;
+constexpr int kBarHeight = 170;
+constexpr int kBarY = 82;
+
+constexpr uint16_t kBackground = 0xF79E;
+constexpr uint16_t kBarColor = 0x04DF;
+constexpr uint16_t kBarEdge = 0xFFFF;
+
+const uint16_t kSolidColors[] = {
+    TFT_BLACK,
+    TFT_WHITE,
+    TFT_RED,
+    TFT_GREEN,
+    TFT_BLUE,
+    0xF81F,
+    0xFFE0,
+    0x07FF,
+};
+
+size_t solid_index = 0;
+
+void beginSolidTest() {
+  mode = TestMode::kSolid;
+  solid_index = 0;
+  mode_started_ms = millis();
+  display.fillScreen(kSolidColors[solid_index]);
+  Serial.println("TEST solid fills: inspect for fixed pixels and color errors");
+}
+
+void drawMovingBarBackground() {
+  display.fillScreen(kBackground);
+  display.setTextColor(TFT_BLACK, kBackground);
+  display.setTextDatum(textdatum_t::top_center);
+  display.drawString("SYNC / NO DMA / 24 MHz", display.width() / 2, 12);
+  display.drawRect(8, kBarY - 2, display.width() - 16, kBarHeight + 4,
+                   TFT_DARKGREY);
+}
+
+void beginMovingBarTest() {
+  mode = TestMode::kMovingBar;
+  mode_started_ms = millis();
+  last_frame_ms = 0;
+  frames = 0;
+  previous_bar_x = -1;
+  drawMovingBarBackground();
+  Serial.println("TEST moving bar: old rectangle is synchronously erased first");
+}
+
+void updateSolidTest(uint32_t now) {
+  if (now - mode_started_ms < kSolidDurationMs) {
+    return;
+  }
+
+  ++solid_index;
+  mode_started_ms = now;
+  if (solid_index < (sizeof(kSolidColors) / sizeof(kSolidColors[0]))) {
+    display.fillScreen(kSolidColors[solid_index]);
+    Serial.printf("solid=%u\n", static_cast<unsigned>(solid_index));
+    return;
+  }
+
+  beginMovingBarTest();
+}
+
+void updateMovingBarTest(uint32_t now) {
+  if (now - mode_started_ms >= kBarDurationMs) {
+    const float elapsed_seconds = (now - mode_started_ms) / 1000.0F;
+    Serial.printf("moving-bar complete: %lu frames, %.1f fps\n",
+                  static_cast<unsigned long>(frames), frames / elapsed_seconds);
+    beginSolidTest();
+    return;
+  }
+
+  if (now - last_frame_ms < kFrameIntervalMs) {
+    return;
+  }
+  last_frame_ms = now;
+
+  const int travel = display.width() - 20 - kBarWidth;
+  const uint32_t phase = (now - mode_started_ms) % 4000U;
+  const int half_phase = phase < 2000U ? phase : 4000U - phase;
+  const int bar_x = 10 + static_cast<int>((half_phase * travel) / 2000U);
+
+  display.startWrite();
+  if (previous_bar_x >= 0) {
+    display.fillRect(previous_bar_x, kBarY, kBarWidth, kBarHeight, kBackground);
+  }
+  display.fillRect(bar_x, kBarY, kBarWidth, kBarHeight, kBarColor);
+  display.drawFastVLine(bar_x, kBarY, kBarHeight, kBarEdge);
+  display.drawFastVLine(bar_x + kBarWidth - 1, kBarY, kBarHeight, kBarEdge);
+  display.endWrite();
+
+  previous_bar_x = bar_x;
+  ++frames;
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(250);
+  Serial.println();
+  Serial.println("XA50 dashboard ST7796 display bring-up");
+  Serial.printf("SPI write clock: %lu Hz; DMA: disabled\n",
+                static_cast<unsigned long>(board::kSpiWriteHz));
+
+  pinMode(board::kLcdBacklight, OUTPUT);
+  digitalWrite(board::kLcdBacklight, LOW);
+
+  display.init();
+  display.setRotation(1);
+  display.setColorDepth(16);
+  digitalWrite(board::kLcdBacklight, HIGH);
+
+  Serial.printf("logical display: %d x %d\n", display.width(), display.height());
+  beginSolidTest();
+}
+
+void loop() {
+  const uint32_t now = millis();
+  switch (mode) {
+    case TestMode::kSolid:
+      updateSolidTest(now);
+      break;
+    case TestMode::kMovingBar:
+      updateMovingBarTest(now);
+      break;
+  }
+  delay(1);
+}

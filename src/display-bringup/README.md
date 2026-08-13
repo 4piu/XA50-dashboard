@@ -1,0 +1,86 @@
+# ESP32-3248S035C display bring-up
+
+This firmware is a minimal diagnostic for the existing Sunton-style
+ESP32-3248S035C development fixture. It intentionally excludes LVGL, touch,
+CAN, SD, Wi-Fi, and Bluetooth.
+
+The baseline uses:
+
+- ST7796 at 480x320 landscape;
+- 24 MHz SPI;
+- synchronous LovyanGFX writes;
+- DMA disabled;
+- full-screen solid fills followed by a moving-bar test whose old rectangle is
+  explicitly erased.
+
+This isolates the panel and basic SPI path from dirty-region invalidation and
+DMA-buffer lifetime errors.
+
+## Prerequisite factory backup
+
+Before the first upload, make an ignored 4 MiB backup from address zero. The
+backup is intentionally not committed because it is proprietary vendor
+firmware and contains device-specific data.
+
+```powershell
+New-Item -ItemType Directory -Force `
+  .\scratch\hardware\esp32-3248s035c\factory-backup | Out-Null
+
+uvx --from esptool esptool --port COM6 --baud 460800 read-flash `
+  0x0 0x400000 `
+  .\scratch\hardware\esp32-3248s035c\factory-backup\factory-4MiB.bin
+
+Get-FileHash -Algorithm SHA256 `
+  .\scratch\hardware\esp32-3248s035c\factory-backup\factory-4MiB.bin
+```
+
+Record the hash privately. Do not copy another board's factory image into this
+board.
+
+To restore this board's captured image later, return it to loader mode and use:
+
+```powershell
+uvx --from esptool esptool --port COM6 --baud 460800 write-flash `
+  0x0 `
+  .\scratch\hardware\esp32-3248s035c\factory-backup\factory-4MiB.bin
+```
+
+## Build and upload
+
+Replace `COM6` if Windows assigned a different port:
+
+```powershell
+uv tool install --python 3.13 --with pip platformio
+
+C:\Users\foo\AppData\Roaming\uv\tools\platformio\Scripts\platformio.exe run `
+  --project-dir .\src\display-bringup
+
+C:\Users\foo\AppData\Roaming\uv\tools\platformio\Scripts\platformio.exe run `
+  --project-dir .\src\display-bringup `
+  --target upload --upload-port COM6
+
+C:\Users\foo\AppData\Roaming\uv\tools\platformio\Scripts\platformio.exe device monitor `
+  --port COM6 --baud 115200
+```
+
+PlatformIO installs uploader dependencies with `pip`; a disposable `uvx`
+environment may not provide it. The persistent `uv tool` installation above
+does. If `platformio.exe` is already on `PATH`, use `platformio` instead of
+the expanded executable path. On a non-Windows host, use the executable path
+reported by `uv tool dir`.
+
+## Visual interpretation
+
+- The same pixel remains wrong through every solid color: investigate the
+  panel or physical connection.
+- Solid fills are clean, and the moving bar is clean: the factory artifact was
+  in its rendering/transfer implementation.
+- Random colors remain inside recently updated rectangles: reduce SPI further
+  and investigate signal integrity or byte/transfer corruption.
+- Artifacts appear only after later enabling DMA: do not release or reuse a
+  draw buffer until its actual transfer-complete callback.
+- Artifacts appear only after later enabling partial LVGL rendering: inspect
+  invalidation bounds and the LCD address window.
+
+Add optimizations one at a time after this baseline passes: partial rendering,
+higher SPI clock, DMA, and finally double buffering.

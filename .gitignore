@@ -11,12 +11,14 @@ __pycache__/
 **/obj/
 build/
 dist/
+.pio/
 *.exe
 *.pdb
 *.dll
 *.log
 captures/
 private/
+scratch/
 .DS_Store
 Thumbs.db
 Desktop.ini
