@@ -7,7 +7,8 @@ CAN, SD, Wi-Fi, and Bluetooth.
 The staged diagnostic currently uses:
 
 - ST7796 at 480x320 landscape;
-- 40 MHz SPI (after a clean 24 MHz baseline);
+- 80 MHz SPI on the accepted development fixture, after clean 24 and 40 MHz
+  baselines;
 - selectable synchronous or asynchronous DMA LovyanGFX writes;
 - full-screen solid fills followed by a moving-bar test whose old/new union is
   composed in RAM and sent as one LCD pixel window.
@@ -33,6 +34,13 @@ separate erase/draw windows caused conspicuous tearing; composing the old/new
 union into one window improved it, but some tearing and apparent lag remained.
 Keeping that one-window update and raising SPI to 40 MHz made motion much
 smoother, with no residue observed.
+
+The same complete sequence was then visually clean at 80 MHz: all solid fills
+and all three animation geometries ran without specks, corrupt lines, color
+errors, or persistent residue. This makes 80 MHz DMA the working default for
+this development fixture. The 40 MHz configurations remain diagnostic
+fallbacks and the result must be revalidated on a different board revision or
+the intended USB-C controller.
 
 DMA was then enabled with a static, 4-byte-aligned internal-RAM buffer. An
 outer display transaction lets `pushImageDMA()` return before transfer
@@ -113,13 +121,11 @@ does. If `platformio.exe` is already on `PATH`, use `platformio` instead of
 the expanded executable path. On a non-Windows host, use the executable path
 reported by `uv tool dir`.
 
-Two environments are intentionally retained:
+Three environments are intentionally retained:
 
 - `esp32-3248s035c` is the 40 MHz synchronous reference;
-- `esp32-3248s035c-dma` is the 40 MHz asynchronous DMA comparison.
-- `esp32-3248s035c-dma-80mhz-experimental` is an unrated 80 MHz stress test;
-  it is not the supported dashboard configuration unless extended testing
-  establishes margin on the final production board.
+- `esp32-3248s035c-dma` is the accepted 80 MHz DMA default for this fixture;
+- `esp32-3248s035c-dma-40mhz` is the 40 MHz DMA fallback.
 
 ## SPI clock limits
 
@@ -131,17 +137,17 @@ GPIO-matrix path.
 The LCD controller is the limiting specification. The ST7796S V1.0 data sheet
 lists a 66 ns minimum 4-wire serial write cycle (about 15.15 MHz), including
 15 ns minimum high and low clock durations under its stated test conditions.
-Both the proven 40 MHz setting and the 80 MHz experiment therefore exceed the
-controller's guaranteed timing; 80 MHz is not a rated operating point merely
-because the ESP32 can generate it.
+Both the proven 40 MHz setting and the accepted 80 MHz fixture setting exceed
+the controller's guaranteed timing; 80 MHz is not a rated operating point
+merely because the ESP32 can generate it.
 
 The 80 MHz variant completed one 64-second observed firmware cycle without a
 reset or logged transport error: 936 moving-block frames at 62.4 fps, 936 fast
 bar frames at 62.4 fps, and 935 pie-gauge frames at 62.3 fps. Estimated payload
-times were 1,155 us, 103 us, and 389 us respectively. This does not detect
-incorrect pixels accepted by LCD GRAM. Clean solid fills and animations must
-be judged visually, followed by a longer hot/cold and supply-voltage test
-before changing the supported 40 MHz default.
+times were 1,155 us, 103 us, and 389 us respectively. Visual inspection found
+the solid fills and animations clean. Use 80 MHz on this fixture; retain 40 MHz
+as the fallback and repeat the test on the installed hardware, across relevant
+temperature and supply conditions, before assuming transferable timing margin.
 
 References:
 
@@ -162,6 +168,12 @@ References:
   draw buffer until its actual transfer-complete callback.
 - Artifacts appear only after later enabling partial LVGL rendering: inspect
   invalidation bounds and the LCD address window.
+
+Because the custom firmware remains residue-free even at 80 MHz, the original
+demo's persistent trails are attributed to its rendering/flush implementation,
+not the LCD panel or raw SPI signal integrity. Without that demo's source this
+does not identify one exact defect; likely classes include incorrect dirty
+bounds, early LVGL flush completion, or DMA-buffer reuse before completion.
 
 Add further optimizations one at a time after this baseline passes: UI-level
 partial rendering and double buffering where memory permits.

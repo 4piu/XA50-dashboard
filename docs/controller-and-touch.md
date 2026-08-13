@@ -41,21 +41,21 @@ The GT911 documentation requires the INT pin to participate in reset-time I2C-ad
 
 ## Display baseline established on the development fixture
 
-The ST7796 fixture is stable at a 40 MHz SPI write clock with synchronous,
-DMA-free LovyanGFX transfers. Solid fills showed no fixed-pixel or signal-
-integrity defects. A moving-bar stress test established that each changed area
-should be composed in RAM and transmitted as one bounded LCD window; sending
-erase and redraw as separate windows creates a much more visible intermediate
-state.
+The ST7796 fixture is stable at an 80 MHz SPI write clock with asynchronous
+DMA LovyanGFX transfers. Clean synchronous 24 and 40 MHz tests were established
+first. Solid fills showed no fixed-pixel or signal-integrity defects. A
+moving-bar stress test established that each changed area should be composed in
+RAM and transmitted as one bounded LCD window; sending erase and redraw as
+separate windows creates a much more visible intermediate state.
 
 Some tearing is still possible because LCD scanout and SPI writes are
 asynchronous. The board does not expose the ST7796 TE signal, and repeated
 `Get Scanline` reads returned only zero, so neither hardware nor readback-based
 vertical synchronization is currently available. The practical policy is to
 keep static screen structure in place, update only changed values or geometry,
-avoid large continuously moving regions, and use 40 MHz to shorten each write.
-This was visually much smoother than the otherwise identical 24 MHz test and
-left no residue.
+avoid large continuously moving regions, and use 80 MHz on this verified
+fixture to shorten each write. The 40 MHz DMA and synchronous configurations
+remain fallbacks.
 
 Asynchronous DMA is functional when the source buffer remains allocated and
 unchanged through transfer completion. In the stress test it reduced CPU
@@ -99,11 +99,19 @@ already an empirically validated controller overclock, and 80 MHz is an
 explicit stress-test mode rather than a production rating.
 
 One 64-second 80 MHz DMA cycle ran without reset or logged transfer failure and
-halved the calculated pixel payload times relative to 40 MHz. Software cannot
-confirm that every color bit reached LCD GRAM correctly, so acceptance still
-requires visual solid-color/animation inspection and extended testing across
-vehicle supply, board temperature, and manufacturing samples. Keep 40 MHz as
-the supported baseline until that evidence exists.
+halved the calculated pixel payload times relative to 40 MHz. Visual inspection
+also found all solid fills and animation phases clean. Use 80 MHz as the
+working default for this development fixture, while retaining 40 MHz as the
+diagnostic fallback. Revalidate 80 MHz on the intended USB-C board and across
+vehicle supply and temperature conditions; success on one fixture does not
+create specification or manufacturing margin.
+
+The original vendor demo left persistent trails, while the custom renderer is
+clean at the more demanding 80 MHz clock. That evidence points away from panel
+damage or basic SPI signal integrity and toward the demo's rendering/flush
+path. Its exact defect cannot be proven without source; likely candidates are
+dirty-region bounds, LVGL flush completion signaled too early, or reuse of a
+DMA draw buffer before the transfer actually finishes.
 
 ## Task and refresh priorities
 
