@@ -55,7 +55,16 @@ vertical synchronization is currently available. The practical policy is to
 keep static screen structure in place, update only changed values or geometry,
 avoid large continuously moving regions, and use 40 MHz to shorten each write.
 This was visually much smoother than the otherwise identical 24 MHz test and
-left no residue. DMA is deferred until profiling demonstrates a need.
+left no residue.
+
+Asynchronous DMA is functional when the source buffer remains allocated and
+unchanged through transfer completion. In the stress test it reduced CPU
+submission time to a 23 us mean (223 us maximum) across 1,246 frames at
+62.3 fps. The actual 40 MHz wire transfer still takes about 2.3 ms for the
+34x170-pixel region, so DMA improves task concurrency rather than eliminating
+tearing. The implementation must wait before buffer reuse and release the
+display transaction promptly after `dmaBusy()` clears. Retain a synchronous
+build configuration as the diagnostic reference.
 
 ## Task and refresh priorities
 

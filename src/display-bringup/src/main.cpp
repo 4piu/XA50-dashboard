@@ -1,6 +1,10 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 
+#ifndef LCD_USE_DMA
+#define LCD_USE_DMA 0
+#endif
+
 namespace board {
 constexpr int kLcdMosi = 13;
 constexpr int kLcdMiso = 12;
@@ -10,6 +14,7 @@ constexpr int kLcdDc = 2;
 constexpr int kLcdBacklight = 27;
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
 constexpr uint32_t kSpiReadHz = 16000000;
+constexpr bool kUseDma = LCD_USE_DMA != 0;
 constexpr int kNativeWidth = 320;
 constexpr int kNativeHeight = 480;
 }  // namespace board
@@ -25,7 +30,9 @@ class BoardDisplay final : public lgfx::LGFX_Device {
       config.freq_read = board::kSpiReadHz;
       config.spi_3wire = false;
       config.use_lock = true;
-      config.dma_channel = 0;  // Keep the first test synchronous and DMA-free.
+      // On current ESP-IDF versions, any nonzero value requests an available
+      // SPI DMA channel rather than hard-coding channel ownership.
+      config.dma_channel = board::kUseDma ? 1 : 0;
       config.pin_sclk = board::kLcdSclk;
       config.pin_mosi = board::kLcdMosi;
       config.pin_miso = board::kLcdMiso;
@@ -73,6 +80,9 @@ TestMode mode = TestMode::kSolid;
 uint32_t mode_started_ms = 0;
 uint32_t last_frame_ms = 0;
 uint32_t frames = 0;
+uint64_t submit_us_total = 0;
+uint32_t submit_us_max = 0;
+bool dma_transaction_open = false;
 int previous_bar_x = -1;
 int bar_direction = 1;
 
@@ -91,7 +101,7 @@ constexpr uint16_t kBarEdge = 0xFFFF;
 
 // One complete old/new union is composed in RAM and sent with one RAM-write
 // window.  Fixed-step motion guarantees the union never exceeds this buffer.
-uint16_t dirty_pixels[kDirtyMaxWidth * kBarHeight];
+alignas(4) uint16_t dirty_pixels[kDirtyMaxWidth * kBarHeight];
 
 const uint16_t kSolidColors[] = {
     TFT_BLACK,
@@ -106,7 +116,21 @@ const uint16_t kSolidColors[] = {
 
 size_t solid_index = 0;
 
+void finishDmaTransfer(bool wait) {
+  if (!dma_transaction_open) {
+    return;
+  }
+  if (wait) {
+    display.waitDMA();
+  } else if (display.dmaBusy()) {
+    return;
+  }
+  display.endWrite();
+  dma_transaction_open = false;
+}
+
 void beginSolidTest() {
+  finishDmaTransfer(true);
   mode = TestMode::kSolid;
   solid_index = 0;
   mode_started_ms = millis();
@@ -119,7 +143,8 @@ void drawMovingBarBackground() {
   display.setTextColor(TFT_BLACK, kBackground);
   display.setTextDatum(textdatum_t::top_center);
   char label[48];
-  snprintf(label, sizeof(label), "ONE WINDOW / NO DMA / %lu MHz",
+  snprintf(label, sizeof(label), "ONE WINDOW / %s / %lu MHz",
+           board::kUseDma ? "DMA" : "SYNC",
            static_cast<unsigned long>(board::kSpiWriteHz / 1000000U));
   display.drawString(label, display.width() / 2, 12);
   display.drawRect(8, kBarY - 2, display.width() - 16, kBarHeight + 4,
@@ -131,10 +156,13 @@ void beginMovingBarTest() {
   mode_started_ms = millis();
   last_frame_ms = 0;
   frames = 0;
+  submit_us_total = 0;
+  submit_us_max = 0;
   previous_bar_x = 10;
   bar_direction = 1;
   drawMovingBarBackground();
-  Serial.println("TEST moving bar: old/new union is sent as one pixel window");
+  Serial.printf("TEST moving bar: one pixel window via %s\n",
+                board::kUseDma ? "DMA" : "synchronous SPI");
 }
 
 void updateSolidTest(uint32_t now) {
@@ -155,9 +183,15 @@ void updateSolidTest(uint32_t now) {
 
 void updateMovingBarTest(uint32_t now) {
   if (now - mode_started_ms >= kBarDurationMs) {
+    finishDmaTransfer(true);
     const float elapsed_seconds = (now - mode_started_ms) / 1000.0F;
-    Serial.printf("moving-bar complete: %lu frames, %.1f fps\n",
-                  static_cast<unsigned long>(frames), frames / elapsed_seconds);
+    const uint32_t submit_us_mean =
+        frames == 0 ? 0 : static_cast<uint32_t>(submit_us_total / frames);
+    Serial.printf(
+        "moving-bar complete: %lu frames, %.1f fps, submit mean=%lu us max=%lu us\n",
+        static_cast<unsigned long>(frames), frames / elapsed_seconds,
+        static_cast<unsigned long>(submit_us_mean),
+        static_cast<unsigned long>(submit_us_max));
     beginSolidTest();
     return;
   }
@@ -166,6 +200,11 @@ void updateMovingBarTest(uint32_t now) {
     return;
   }
   last_frame_ms = now;
+
+  // The buffer submitted by the previous frame must remain unchanged until
+  // DMA completion. This normally returns immediately after the 16 ms frame
+  // interval because a 34x170 transfer is much shorter than one frame.
+  finishDmaTransfer(true);
 
   const int left_limit = 10;
   const int right_limit = display.width() - 10 - kBarWidth;
@@ -194,7 +233,20 @@ void updateMovingBarTest(uint32_t now) {
     }
   }
 
-  display.pushImage(dirty_left, kBarY, dirty_width, kBarHeight, dirty_pixels);
+  const uint32_t submit_started_us = micros();
+  if (board::kUseDma) {
+    // The outer transaction keeps pushImageDMA's nested endWrite() from
+    // waiting. finishDmaTransfer() releases it as soon as hardware completes.
+    display.startWrite();
+    dma_transaction_open = true;
+    display.pushImageDMA(dirty_left, kBarY, dirty_width, kBarHeight,
+                         dirty_pixels);
+  } else {
+    display.pushImage(dirty_left, kBarY, dirty_width, kBarHeight, dirty_pixels);
+  }
+  const uint32_t submit_us = micros() - submit_started_us;
+  submit_us_total += submit_us;
+  submit_us_max = max(submit_us_max, submit_us);
 
   previous_bar_x = bar_x;
   ++frames;
@@ -226,8 +278,9 @@ void setup() {
   delay(250);
   Serial.println();
   Serial.println("XA50 dashboard ST7796 display bring-up");
-  Serial.printf("SPI write clock: %lu Hz; DMA: disabled\n",
-                static_cast<unsigned long>(board::kSpiWriteHz));
+  Serial.printf("SPI write clock: %lu Hz; DMA: %s\n",
+                static_cast<unsigned long>(board::kSpiWriteHz),
+                board::kUseDma ? "enabled" : "disabled");
 
   pinMode(board::kLcdBacklight, OUTPUT);
   digitalWrite(board::kLcdBacklight, LOW);
@@ -243,6 +296,9 @@ void setup() {
 }
 
 void loop() {
+  // Release the display bus promptly after asynchronous completion instead
+  // of holding its lock until the next frame.
+  finishDmaTransfer(false);
   const uint32_t now = millis();
   switch (mode) {
     case TestMode::kSolid:

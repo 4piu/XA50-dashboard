@@ -8,8 +8,7 @@ The staged diagnostic currently uses:
 
 - ST7796 at 480x320 landscape;
 - 40 MHz SPI (after a clean 24 MHz baseline);
-- synchronous LovyanGFX writes;
-- DMA disabled;
+- selectable synchronous or asynchronous DMA LovyanGFX writes;
 - full-screen solid fills followed by a moving-bar test whose old/new union is
   composed in RAM and sent as one LCD pixel window.
 
@@ -33,8 +32,16 @@ The tested fixture produced clean solid fills at both clock rates. At 24 MHz,
 separate erase/draw windows caused conspicuous tearing; composing the old/new
 union into one window improved it, but some tearing and apparent lag remained.
 Keeping that one-window update and raising SPI to 40 MHz made motion much
-smoother, with no residue observed. Use 40 MHz, synchronous writes, no DMA, and
-bounded dirty regions as the initial dashboard baseline. DMA remains untested.
+smoother, with no residue observed.
+
+DMA was then enabled with a static, 4-byte-aligned internal-RAM buffer. An
+outer display transaction lets `pushImageDMA()` return before transfer
+completion; the transaction is released as soon as `dmaBusy()` clears, and
+`waitDMA()` runs before any buffer reuse. A 20-second run completed 1,246
+frames at 62.3 fps without reset or logged error. Average CPU submission time
+was 23 us (223 us maximum), versus approximately 2.3 ms of physical transfer
+time. DMA therefore releases CPU time but does not shorten the LCD's scanout
+tear window. Keep bounded one-window updates with either variant.
 
 ## Prerequisite factory backup
 
@@ -72,10 +79,13 @@ Replace `COM6` if Windows assigned a different port:
 ```powershell
 uv tool install --python 3.13 --with pip platformio
 
-platformio run --project-dir .\src\display-bringup
+platformio run `
+  --project-dir .\src\display-bringup `
+  --environment esp32-3248s035c-dma
 
 platformio run `
   --project-dir .\src\display-bringup `
+  --environment esp32-3248s035c-dma `
   --target upload --upload-port COM6
 
 platformio device monitor `
@@ -87,6 +97,11 @@ environment may not provide it. The persistent `uv tool` installation above
 does. If `platformio.exe` is already on `PATH`, use `platformio` instead of
 the expanded executable path. On a non-Windows host, use the executable path
 reported by `uv tool dir`.
+
+Two environments are intentionally retained:
+
+- `esp32-3248s035c` is the 40 MHz synchronous reference;
+- `esp32-3248s035c-dma` is the 40 MHz asynchronous DMA comparison.
 
 ## Visual interpretation
 
@@ -104,4 +119,4 @@ reported by `uv tool dir`.
   invalidation bounds and the LCD address window.
 
 Add further optimizations one at a time after this baseline passes: UI-level
-partial rendering, DMA, and finally double buffering where memory permits.
+partial rendering and double buffering where memory permits.
