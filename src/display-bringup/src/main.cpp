@@ -74,6 +74,7 @@ uint32_t mode_started_ms = 0;
 uint32_t last_frame_ms = 0;
 uint32_t frames = 0;
 int previous_bar_x = -1;
+int bar_direction = 1;
 
 constexpr uint32_t kSolidDurationMs = 1500;
 constexpr uint32_t kBarDurationMs = 20000;
@@ -81,10 +82,16 @@ constexpr uint32_t kFrameIntervalMs = 16;
 constexpr int kBarWidth = 30;
 constexpr int kBarHeight = 170;
 constexpr int kBarY = 82;
+constexpr int kBarStepPx = 4;
+constexpr int kDirtyMaxWidth = kBarWidth + kBarStepPx;
 
 constexpr uint16_t kBackground = 0xF79E;
 constexpr uint16_t kBarColor = 0x04DF;
 constexpr uint16_t kBarEdge = 0xFFFF;
+
+// One complete old/new union is composed in RAM and sent with one RAM-write
+// window.  Fixed-step motion guarantees the union never exceeds this buffer.
+uint16_t dirty_pixels[kDirtyMaxWidth * kBarHeight];
 
 const uint16_t kSolidColors[] = {
     TFT_BLACK,
@@ -111,7 +118,7 @@ void drawMovingBarBackground() {
   display.fillScreen(kBackground);
   display.setTextColor(TFT_BLACK, kBackground);
   display.setTextDatum(textdatum_t::top_center);
-  display.drawString("SYNC / NO DMA / 24 MHz", display.width() / 2, 12);
+  display.drawString("ONE WINDOW / NO DMA / 24 MHz", display.width() / 2, 12);
   display.drawRect(8, kBarY - 2, display.width() - 16, kBarHeight + 4,
                    TFT_DARKGREY);
 }
@@ -121,9 +128,10 @@ void beginMovingBarTest() {
   mode_started_ms = millis();
   last_frame_ms = 0;
   frames = 0;
-  previous_bar_x = -1;
+  previous_bar_x = 10;
+  bar_direction = 1;
   drawMovingBarBackground();
-  Serial.println("TEST moving bar: old rectangle is synchronously erased first");
+  Serial.println("TEST moving bar: old/new union is sent as one pixel window");
 }
 
 void updateSolidTest(uint32_t now) {
@@ -156,19 +164,34 @@ void updateMovingBarTest(uint32_t now) {
   }
   last_frame_ms = now;
 
-  const int travel = display.width() - 20 - kBarWidth;
-  const uint32_t phase = (now - mode_started_ms) % 4000U;
-  const int half_phase = phase < 2000U ? phase : 4000U - phase;
-  const int bar_x = 10 + static_cast<int>((half_phase * travel) / 2000U);
-
-  display.startWrite();
-  if (previous_bar_x >= 0) {
-    display.fillRect(previous_bar_x, kBarY, kBarWidth, kBarHeight, kBackground);
+  const int left_limit = 10;
+  const int right_limit = display.width() - 10 - kBarWidth;
+  int bar_x = previous_bar_x + bar_direction * kBarStepPx;
+  if (bar_x >= right_limit) {
+    bar_x = right_limit;
+    bar_direction = -1;
+  } else if (bar_x <= left_limit) {
+    bar_x = left_limit;
+    bar_direction = 1;
   }
-  display.fillRect(bar_x, kBarY, kBarWidth, kBarHeight, kBarColor);
-  display.drawFastVLine(bar_x, kBarY, kBarHeight, kBarEdge);
-  display.drawFastVLine(bar_x + kBarWidth - 1, kBarY, kBarHeight, kBarEdge);
-  display.endWrite();
+
+  const int dirty_left = min(previous_bar_x, bar_x);
+  const int dirty_right = max(previous_bar_x, bar_x) + kBarWidth;
+  const int dirty_width = dirty_right - dirty_left;
+  const int local_bar_x = bar_x - dirty_left;
+
+  for (int y = 0; y < kBarHeight; ++y) {
+    uint16_t* row = &dirty_pixels[y * dirty_width];
+    for (int x = 0; x < dirty_width; ++x) {
+      row[x] = kBackground;
+    }
+    for (int x = 0; x < kBarWidth; ++x) {
+      row[local_bar_x + x] =
+          (x == 0 || x == kBarWidth - 1) ? kBarEdge : kBarColor;
+    }
+  }
+
+  display.pushImage(dirty_left, kBarY, dirty_width, kBarHeight, dirty_pixels);
 
   previous_bar_x = bar_x;
   ++frames;

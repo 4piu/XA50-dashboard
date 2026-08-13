@@ -10,11 +10,11 @@ The baseline uses:
 - 24 MHz SPI;
 - synchronous LovyanGFX writes;
 - DMA disabled;
-- full-screen solid fills followed by a moving-bar test whose old rectangle is
-  explicitly erased.
+- full-screen solid fills followed by a moving-bar test whose old/new union is
+  composed in RAM and sent as one LCD pixel window.
 
-This isolates the panel and basic SPI path from dirty-region invalidation and
-DMA-buffer lifetime errors.
+This isolates the panel and basic SPI path from multi-window update artifacts,
+dirty-region invalidation, and DMA-buffer lifetime errors.
 
 ## Prerequisite factory backup
 
@@ -75,6 +75,8 @@ reported by `uv tool dir`.
   panel or physical connection.
 - Solid fills are clean, and the moving bar is clean: the factory artifact was
   in its rendering/transfer implementation.
+- A horizontal seam crosses the moving bar but leaves no residue: that is LCD
+  tearing (scanout crossing an in-progress update), not a dead pixel.
 - Random colors remain inside recently updated rectangles: reduce SPI further
   and investigate signal integrity or byte/transfer corruption.
 - Artifacts appear only after later enabling DMA: do not release or reuse a
