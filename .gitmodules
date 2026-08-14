@@ -1,0 +1,3 @@
+[submodule "src/display-bringup/components/LovyanGFX"]
+	path = src/display-bringup/components/LovyanGFX
+	url = https://github.com/lovyan03/LovyanGFX.git

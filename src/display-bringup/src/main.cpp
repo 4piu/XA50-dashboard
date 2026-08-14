@@ -1,5 +1,12 @@
-#include <Arduino.h>
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
 #include <LovyanGFX.hpp>
+
+#include "runtime.hpp"
 
 #ifndef LCD_USE_DMA
 #define LCD_USE_DMA 0
@@ -27,11 +34,16 @@ constexpr int kTouchI2cPort = 1;
 constexpr int kTouchI2cAddress = 0x5D;
 constexpr uint32_t kTouchI2cHz = 400000;
 #endif
+#if NATIVE_ESP_IDF
+constexpr int kRgbLedRedPwmChannel = 5;
+constexpr int kRgbLedGreenPwmChannel = 6;
+constexpr int kRgbLedBluePwmChannel = 7;
+#else
 constexpr int kRgbLedRedPwmChannel = 13;
 constexpr int kRgbLedGreenPwmChannel = 14;
 constexpr int kRgbLedBluePwmChannel = 15;
+#endif
 constexpr uint32_t kRgbLedPwmHz = 5000;
-constexpr uint8_t kRgbLedPwmBits = 8;
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
 constexpr uint32_t kSpiReadHz = 16000000;
 constexpr bool kUseDma = LCD_USE_DMA != 0;
@@ -136,6 +148,7 @@ BoardDisplay display;
 class ActiveLowRgbLed final {
  public:
   void begin() {
+    runtime::configurePwmTimer(board::kRgbLedPwmHz);
     configureChannel(board::kRgbLedRed, board::kRgbLedRedPwmChannel);
     configureChannel(board::kRgbLedGreen, board::kRgbLedGreenPwmChannel);
     configureChannel(board::kRgbLedBlue, board::kRgbLedBluePwmChannel);
@@ -145,9 +158,9 @@ class ActiveLowRgbLed final {
   // Inputs are conventional light intensities: 0 is off and 255 is maximum.
   // PWM duty is inverted because each LED cathode is driven by its GPIO.
   void setRgb(uint8_t red, uint8_t green, uint8_t blue) {
-    ledcWrite(board::kRgbLedRedPwmChannel, invert(red));
-    ledcWrite(board::kRgbLedGreenPwmChannel, invert(green));
-    ledcWrite(board::kRgbLedBluePwmChannel, invert(blue));
+    runtime::writePwm(board::kRgbLedRedPwmChannel, invert(red));
+    runtime::writePwm(board::kRgbLedGreenPwmChannel, invert(green));
+    runtime::writePwm(board::kRgbLedBluePwmChannel, invert(blue));
   }
 
   void off() { setRgb(0, 0, 0); }
@@ -156,13 +169,10 @@ class ActiveLowRgbLed final {
   static uint8_t invert(uint8_t intensity) { return 255U - intensity; }
 
   static void configureChannel(int pin, int channel) {
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, HIGH);
-    ledcSetup(channel, board::kRgbLedPwmHz, board::kRgbLedPwmBits);
+    runtime::configureOutput(pin, true);
     // Establish the inactive duty before connecting PWM to avoid a bright
     // startup flash on this common-anode, active-low LED.
-    ledcWrite(channel, 255);
-    ledcAttachPin(pin, channel);
+    runtime::attachPwm(pin, channel, board::kRgbLedPwmHz, 255);
   }
 };
 
@@ -309,12 +319,12 @@ void resetFrameStats() {
 void submitDirtyWindow(int x, int y, int width, int height) {
   const size_t pixels = static_cast<size_t>(width) * height;
   if (pixels == 0 || pixels > kDirtyBufferPixels) {
-    Serial.printf("ERROR dirty window %dx%d exceeds %u-pixel buffer\n", width,
+    runtime::logPrintf("ERROR dirty window %dx%d exceeds %u-pixel buffer\n", width,
                   height, static_cast<unsigned>(kDirtyBufferPixels));
     return;
   }
 
-  const uint32_t submit_started_us = micros();
+  const uint32_t submit_started_us = runtime::microseconds();
   if (board::kUseDma) {
     display.startWrite();
     dma_transaction_open = true;
@@ -322,9 +332,9 @@ void submitDirtyWindow(int x, int y, int width, int height) {
   } else {
     display.pushImage(x, y, width, height, dirty_pixels);
   }
-  const uint32_t submit_us = micros() - submit_started_us;
+  const uint32_t submit_us = runtime::microseconds() - submit_started_us;
   submit_us_total += submit_us;
-  submit_us_max = max(submit_us_max, submit_us);
+  submit_us_max = std::max(submit_us_max, submit_us);
   submitted_pixels_total += pixels;
   ++frames;
 }
@@ -341,7 +351,7 @@ void reportFrameStats(const char* name, uint32_t elapsed_ms) {
   const uint32_t estimated_wire_us = static_cast<uint32_t>(
       (static_cast<uint64_t>(pixels_mean) * 16U * 1000000U) /
       board::kSpiWriteHz);
-  Serial.printf(
+  runtime::logPrintf(
       "%s complete: %lu frames, %.1f fps, pixels/frame=%lu, estimated wire=%lu us, submit mean=%lu us max=%lu us\n",
       name, static_cast<unsigned long>(frames), frames / elapsed_seconds,
       static_cast<unsigned long>(pixels_mean),
@@ -355,9 +365,9 @@ void beginSolidTest() {
   finishDmaTransfer(true);
   mode = TestMode::kSolid;
   solid_index = 0;
-  mode_started_ms = millis();
+  mode_started_ms = runtime::milliseconds();
   display.fillScreen(kSolidColors[solid_index]);
-  Serial.println("TEST solid fills: inspect for fixed pixels and color errors");
+  runtime::logLine("TEST solid fills: inspect for fixed pixels and color errors");
 }
 
 void drawMovingBarBackground() {
@@ -375,12 +385,12 @@ void drawMovingBarBackground() {
 
 void beginMovingBarTest() {
   mode = TestMode::kMovingBar;
-  mode_started_ms = millis();
+  mode_started_ms = runtime::milliseconds();
   resetFrameStats();
   previous_bar_x = 10;
   bar_direction = 1;
   drawMovingBarBackground();
-  Serial.printf("TEST moving bar: one pixel window via %s\n",
+  runtime::logPrintf("TEST moving bar: one pixel window via %s\n",
                 board::kUseDma ? "DMA" : "synchronous SPI");
 }
 
@@ -393,7 +403,7 @@ void updateSolidTest(uint32_t now) {
   mode_started_ms = now;
   if (solid_index < (sizeof(kSolidColors) / sizeof(kSolidColors[0]))) {
     display.fillScreen(kSolidColors[solid_index]);
-    Serial.printf("solid=%u\n", static_cast<unsigned>(solid_index));
+    runtime::logPrintf("solid=%u\n", static_cast<unsigned>(solid_index));
     return;
   }
 
@@ -428,8 +438,8 @@ void updateMovingBarTest(uint32_t now) {
     bar_direction = 1;
   }
 
-  const int dirty_left = min(previous_bar_x, bar_x);
-  const int dirty_right = max(previous_bar_x, bar_x) + kBarWidth;
+  const int dirty_left = std::min(previous_bar_x, bar_x);
+  const int dirty_right = std::max(previous_bar_x, bar_x) + kBarWidth;
   const int dirty_width = dirty_right - dirty_left;
   const int local_bar_x = bar_x - dirty_left;
 
@@ -463,12 +473,12 @@ void drawFastBarGraphBackground() {
 
 void beginFastBarGraphTest() {
   mode = TestMode::kFastBarGraph;
-  mode_started_ms = millis();
+  mode_started_ms = runtime::milliseconds();
   resetFrameStats();
   previous_fast_fill = 0;
   fast_bar_direction = 1;
   drawFastBarGraphBackground();
-  Serial.println(
+  runtime::logLine(
       "TEST fast bar graph: only the changing leading-edge strip is sent");
 }
 
@@ -493,8 +503,8 @@ void updateFastBarGraphTest(uint32_t now) {
     fast_bar_direction = 1;
   }
 
-  const int changed_left = min(previous_fast_fill, fill);
-  const int changed_width = abs(fill - previous_fast_fill);
+  const int changed_left = std::min(previous_fast_fill, fill);
+  const int changed_width = std::abs(fill - previous_fast_fill);
   const uint16_t color = fill > previous_fast_fill ? kGaugeColor : kTrackColor;
   for (int i = 0; i < changed_width * kFastBarInnerHeight; ++i) {
     dirty_pixels[i] = color;
@@ -554,12 +564,12 @@ void drawPieGaugeBackground() {
 
 void beginPieGaugeTest() {
   mode = TestMode::kPieGauge;
-  mode_started_ms = millis();
+  mode_started_ms = runtime::milliseconds();
   resetFrameStats();
   previous_pie_phase = 0;
   pie_direction = 1;
   drawPieGaugeBackground();
-  Serial.println(
+  runtime::logLine(
       "TEST pie gauge: compose the changed sector's bounding window");
 }
 
@@ -593,10 +603,10 @@ void updatePieGaugeTest(uint32_t now) {
       const uint16_t map_value = pie_phase_map[y * kPieSize + x];
       if (piePixelColor(map_value, phase) !=
           piePixelColor(map_value, previous_pie_phase)) {
-        left = min(left, x);
-        top = min(top, y);
-        right = max(right, x);
-        bottom = max(bottom, y);
+        left = std::min(left, x);
+        top = std::min(top, y);
+        right = std::max(right, x);
+        bottom = std::max(bottom, y);
       }
     }
   }
@@ -621,7 +631,7 @@ void updatePieGaugeTest(uint32_t now) {
 void reportTouchIdentity() {
   uint8_t identity[11] = {};
   if (!display.readTouchRegister(0x8140, identity, sizeof(identity))) {
-    Serial.println("GT911 identity read failed");
+    runtime::logLine("GT911 identity read failed");
     return;
   }
   char product[5] = {};
@@ -629,7 +639,7 @@ void reportTouchIdentity() {
   const uint16_t firmware = identity[4] | (identity[5] << 8);
   const uint16_t x_resolution = identity[6] | (identity[7] << 8);
   const uint16_t y_resolution = identity[8] | (identity[9] << 8);
-  Serial.printf(
+  runtime::logPrintf(
       "GT911 product=%s firmware=0x%04X configured=%ux%u vendor=0x%02X\n",
       product, firmware, x_resolution, y_resolution, identity[10]);
 }
@@ -688,22 +698,22 @@ void updateTouchDiagnostic(uint32_t now) {
     last_touch_active_ms = now;
     ++touch_event_count;
     if (now - last_touch_report_ms >= 50 || count != old_count) {
-      Serial.printf("touch count=%u", static_cast<unsigned>(count));
+      runtime::logPrintf("touch count=%u", static_cast<unsigned>(count));
       for (uint8_t i = 0; i < count; ++i) {
-        Serial.printf(" id=%u x=%d y=%d size=%u",
+        runtime::logPrintf(" id=%u x=%d y=%d size=%u",
                       static_cast<unsigned>(points[i].id), points[i].x,
                       points[i].y, static_cast<unsigned>(points[i].size));
       }
-      Serial.println();
+      runtime::logLine();
       last_touch_report_ms = now;
     }
   } else if (old_count != 0) {
-    Serial.println("touch released");
+    runtime::logLine("touch released");
   }
   previous_touch_count = count;
 
   if (now - mode_started_ms >= 5000) {
-    Serial.printf("touch polls=%lu active_samples=%lu\n",
+    runtime::logPrintf("touch polls=%lu active_samples=%lu\n",
                   static_cast<unsigned long>(touch_poll_count),
                   static_cast<unsigned long>(touch_event_count));
     touch_poll_count = 0;
@@ -726,42 +736,42 @@ void probeScanlineReadback() {
 
   for (int sample = 0; sample < 50; ++sample) {
     const int scanline = display.getScanLine();
-    minimum = min(minimum, scanline);
-    maximum = max(maximum, scanline);
+    minimum = std::min(minimum, scanline);
+    maximum = std::max(maximum, scanline);
     if (previous >= 0 && scanline != previous) {
       ++changes;
     }
     previous = scanline;
-    delay(10);
+    runtime::sleepMilliseconds(10);
   }
 
-  Serial.printf("scanline readback: min=%d max=%d changes=%d/49\n", minimum,
+  runtime::logPrintf("scanline readback: min=%d max=%d changes=%d/49\n", minimum,
                 maximum, changes);
 }
 
-void setup() {
-  Serial.begin(115200);
-  delay(250);
-  Serial.println();
-  Serial.println("XA50 dashboard ST7796 display bring-up");
-  Serial.printf("SPI write clock: %lu Hz; DMA: %s\n",
+void initializeFixture() {
+  runtime::beginConsole(115200);
+  runtime::sleepMilliseconds(250);
+  runtime::logLine();
+  runtime::logLine("XA50 dashboard ST7796 display bring-up");
+  runtime::logPrintf("SPI write clock: %lu Hz; DMA: %s\n",
                 static_cast<unsigned long>(board::kSpiWriteHz),
                 board::kUseDma ? "enabled" : "disabled");
 
-  pinMode(board::kLcdBacklight, OUTPUT);
-  digitalWrite(board::kLcdBacklight, LOW);
+  runtime::configureOutput(board::kLcdBacklight, false);
+
   status_led.begin();
 
   display.init();
   display.setRotation(1);
   display.setColorDepth(16);
-  digitalWrite(board::kLcdBacklight, HIGH);
+  runtime::writeOutput(board::kLcdBacklight, true);
 
-  Serial.printf("logical display: %d x %d\n", display.width(), display.height());
-  Serial.println("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
+  runtime::logPrintf("logical display: %d x %d\n", display.width(), display.height());
+  runtime::logLine("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
 #if TOUCH_DIAGNOSTIC
   const bool touch_ready = display.initTouchController();
-  Serial.printf(
+  runtime::logPrintf(
       "GT911: %s; I2C%d SDA=%d SCL=%d RST=%d address=0x%02X; polling\n",
       touch_ready ? "ready" : "NOT FOUND", board::kTouchI2cPort,
       board::kTouchSda, board::kTouchScl, board::kTouchReset,
@@ -770,9 +780,9 @@ void setup() {
     reportTouchIdentity();
   }
   drawTouchBackground();
-  mode_started_ms = millis();
-  last_touch_active_ms = millis() - kTouchReleaseTailMs;
-  next_touch_poll_ms = millis();
+  mode_started_ms = runtime::milliseconds();
+  last_touch_active_ms = runtime::milliseconds() - kTouchReleaseTailMs;
+  next_touch_poll_ms = runtime::milliseconds();
   if (!touch_ready) {
     display.setTextDatum(textdatum_t::middle_center);
     display.setTextColor(TFT_RED, kTouchBackground);
@@ -787,11 +797,11 @@ void setup() {
 #endif
 }
 
-void loop() {
+void runFixtureIteration() {
   // Release the display bus promptly after asynchronous completion instead
   // of holding its lock until the next frame.
   finishDmaTransfer(false);
-  const uint32_t now = millis();
+  const uint32_t now = runtime::milliseconds();
   switch (mode) {
 #if TOUCH_DIAGNOSTIC
     case TestMode::kTouch:
@@ -812,5 +822,18 @@ void loop() {
       break;
 #endif
   }
-  delay(1);
+  runtime::sleepMilliseconds(1);
 }
+
+#if NATIVE_ESP_IDF
+extern "C" void app_main() {
+  initializeFixture();
+  while (true) {
+    runFixtureIteration();
+  }
+}
+#else
+void setup() { initializeFixture(); }
+
+void loop() { runFixtureIteration(); }
+#endif

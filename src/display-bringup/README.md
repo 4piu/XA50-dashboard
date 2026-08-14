@@ -5,6 +5,10 @@ ESP32-3248S035C development fixture. It intentionally excludes LVGL, CAN, SD,
 Wi-Fi, and Bluetooth. Separate build profiles exercise either the LCD or its
 GT911 capacitive touch controller without adding an application framework.
 
+The active default is native ESP-IDF 5.5. The same fixture source still builds
+under Arduino-ESP32 2.0.17 in rollback profiles so framework behavior can be
+compared without changing the board configuration or diagnostic logic.
+
 The staged diagnostic currently uses:
 
 - ST7796 at 480x320 landscape;
@@ -20,13 +24,13 @@ The fixture's front RGB LED is also initialized as active-low PWM on GPIO
 
 ## Touch diagnostic
 
-The `esp32-3248s035c-touch` environment replaces the repeating LCD stress
-sequence with a polled GT911 diagnostic. The verified fixture wiring is I2C1
-SDA GPIO33, SCL GPIO32, reset GPIO25, address `0x5D`, at 400 kHz. The nominal
-GPIO21 interrupt is deliberately configured as absent because this PCB
-revision ties the GT911 INT net to ground. This both forces register polling
-and prevents the software from attempting to drive the grounded line during
-wake-up.
+The default `esp32-3248s035c-idf-touch` environment runs a polled GT911
+diagnostic; `esp32-3248s035c-touch` provides the Arduino parity build. The
+verified fixture wiring is I2C1 SDA GPIO33, SCL GPIO32, reset GPIO25, address
+`0x5D`, at 400 kHz. The nominal GPIO21 interrupt is deliberately configured as
+absent because this PCB revision ties the GT911 INT net to ground. This both
+forces register polling and prevents the software from attempting to drive the
+grounded line during wake-up.
 
 The live controller identified itself as product `911`, firmware `0x1060`,
 configured for 320x480. With the LCD rotated to 480x320 landscape, LovyanGFX
@@ -130,13 +134,15 @@ Replace `COM6` if Windows assigned a different port:
 ```powershell
 uv tool install --python 3.13 --with pip platformio
 
-platformio run `
-  --project-dir .\src\display-bringup `
-  --environment esp32-3248s035c-dma
+git submodule update --init --recursive
 
 platformio run `
   --project-dir .\src\display-bringup `
-  --environment esp32-3248s035c-dma `
+  --environment esp32-3248s035c-idf-touch
+
+platformio run `
+  --project-dir .\src\display-bringup `
+  --environment esp32-3248s035c-idf-touch `
   --target upload --upload-port COM6
 
 platformio device monitor `
@@ -149,14 +155,48 @@ does. If `platformio.exe` is already on `PATH`, use `platformio` instead of
 the expanded executable path. On a non-Windows host, use the executable path
 reported by `uv tool dir`.
 
-Three environments are intentionally retained:
+Five environments are intentionally retained during migration:
 
-- `esp32-3248s035c` is the 40 MHz synchronous reference;
-- `esp32-3248s035c-dma` is the accepted 80 MHz DMA default for this fixture;
-- `esp32-3248s035c-dma-40mhz` is the 40 MHz DMA fallback.
+- `esp32-3248s035c-idf-touch` is the native ESP-IDF 5.5 default with 80 MHz
+  display DMA and polled touch;
+- `esp32-3248s035c` is the Arduino 40 MHz synchronous rollback reference;
+- `esp32-3248s035c-dma` is the Arduino 80 MHz DMA display stress profile;
+- `esp32-3248s035c-dma-40mhz` is the Arduino 40 MHz DMA fallback;
+- `esp32-3248s035c-touch` is the Arduino 80 MHz touch parity profile.
 
-The additional `esp32-3248s035c-touch` environment is the 80 MHz DMA touch
-diagnostic. Build and upload it explicitly:
+LovyanGFX 1.2.26 is pinned as a Git submodule under `components/`, which is the
+native ESP-IDF component boundary. A fresh clone must initialize submodules
+before building. `sdkconfig.defaults` and `partitions.csv` are tracked; the
+generated environment-specific `sdkconfig.*` files are ignored.
+
+The native firmware uses ESP-IDF `app_main`, FreeRTOS delays, `esp_timer`, GPIO,
+and LEDC APIs. A thin local runtime adapter keeps the display/touch diagnostic
+logic shared with the Arduino rollback builds. The cold native build compiles
+ESP-IDF and LovyanGFX and can take several minutes; incremental builds are much
+faster.
+
+The directory is also a standard ESP-IDF CMake project. With a standalone
+ESP-IDF environment activated, the equivalent native commands are:
+
+```powershell
+idf.py set-target esp32
+idf.py build
+idf.py -p COM6 flash monitor
+```
+
+The compile definitions for the native fixture live in `src/CMakeLists.txt`,
+not in PlatformIO-only flags, so both front ends build the same firmware.
+
+The ESP-IDF build was flashed to the fixture and verified at runtime: 80 MHz
+display DMA, 480x320 landscape geometry, RGB initialized off, GT911 identity
+and 25 Hz idle polling all matched the Arduino build. Transformed input,
+press/release handling, adaptive active polling, and four simultaneous contacts
+were captured under ESP-IDF. The unchanged touch path had already passed the
+full five-point test under Arduino. Native static usage was about 13.5 KiB RAM
+and 269 KiB flash, versus about 23.5 KiB and 376 KiB for the Arduino touch
+fixture.
+
+To run the Arduino touch parity image explicitly:
 
 ```powershell
 platformio run `

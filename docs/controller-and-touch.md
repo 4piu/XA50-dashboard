@@ -83,6 +83,21 @@ controller's complete multitouch capability on this board. It does not make
 GPIO21 usable—the pin remains physically tied to ground and must never be
 driven.
 
+### ESP-IDF migration
+
+The fixture firmware now defaults to native ESP-IDF 5.5 while retaining
+Arduino parity profiles temporarily. LovyanGFX 1.2.26 is pinned as an ESP-IDF
+component, and the application uses native `app_main`, FreeRTOS timing,
+`esp_timer`, GPIO, and LEDC interfaces. The ST7796/GT911 implementation remains
+single-source across frameworks through a small runtime adapter.
+
+The native build passed on the physical fixture with the same 80 MHz display
+DMA, GT911 identity, logical coordinates, idle/active polling behavior,
+release events, and multitouch behavior. The verified board's BOYA flash driver
+is enabled explicitly in `sdkconfig.defaults`. Arduino profiles remain only as
+known-good rollback/comparison points until further native soak testing; new
+dashboard work should target the ESP-IDF environment.
+
 ## Display baseline established on the development fixture
 
 The ST7796 fixture is stable at an 80 MHz SPI write clock with asynchronous

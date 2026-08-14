@@ -12,6 +12,9 @@ __pycache__/
 build/
 dist/
 .pio/
+sdkconfig
+sdkconfig.*
+!sdkconfig.defaults
 *.exe
 *.pdb
 *.dll
