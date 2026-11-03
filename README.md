@@ -2,7 +2,7 @@
 
 This repository reserves the application boundary for a future read-only secondary dash. Application development is intentionally deferred while the telemetry catalog and hardware transport are validated.
 
-The dashboard will consume a versioned, curated signal/profile export from the [`70Y074-telemetry-XA50` validated data](https://github.com/4piu/70Y074-telemetry-XA50/tree/main/data/validated), never the unreviewed bulk candidate atlas. Reusable discovery and verification methods remain in [`70Y074-telemetry`](https://github.com/4piu/70Y074-telemetry).
+The dashboard will consume a versioned, curated signal/profile export from the [`70Y074-telemetry-XA50` exported results](https://github.com/4piu/70Y074-telemetry-XA50/tree/main/result), never the unreviewed bulk candidate atlas. Reusable discovery and verification methods are documented in [`70Y074-telemetry-tools`](https://github.com/4piu/70Y074-telemetry-tools/tree/main/docs/method).
 
 ## Initial boundaries
 
