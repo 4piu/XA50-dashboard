@@ -2,7 +2,7 @@
 
 This repository reserves the application boundary for a future read-only secondary dash. Application development is intentionally deferred while the telemetry catalog and hardware transport are validated.
 
-The dashboard will consume a versioned, curated signal/profile export from the [`70Y074-telemetry-XA50` exported results](https://github.com/4piu/70Y074-telemetry-XA50/tree/main/result), never the unreviewed bulk candidate atlas. Reusable discovery and verification methods are documented in [`70Y074-telemetry-tools`](https://github.com/4piu/70Y074-telemetry-tools/tree/main/docs/method).
+The dashboard will consume a versioned, curated signal list from [`toyota-telemetry-XA50`](https://github.com/4piu/toyota-telemetry-XA50) (`signals.csv` and `PROTOCOL.md`), never the unreviewed bulk candidate atlas. How signals are found and verified is described in [`toyota-telemetry-tools`](https://github.com/4piu/toyota-telemetry-tools/blob/main/docs/how-it-works.md).
 
 ## Initial boundaries
 
