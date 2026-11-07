@@ -16,6 +16,18 @@
 #define TOUCH_DIAGNOSTIC 0
 #endif
 
+#ifndef SPEAKER_DIAGNOSTIC
+#define SPEAKER_DIAGNOSTIC 0
+#endif
+
+#if SPEAKER_DIAGNOSTIC && !NATIVE_ESP_IDF
+#error "The speaker diagnostic is implemented for native ESP-IDF only"
+#endif
+
+#if SPEAKER_DIAGNOSTIC
+#include "driver/dac_cosine.h"
+#endif
+
 namespace board {
 constexpr int kLcdMosi = 13;
 constexpr int kLcdMiso = 12;
@@ -44,6 +56,11 @@ constexpr int kRgbLedGreenPwmChannel = 14;
 constexpr int kRgbLedBluePwmChannel = 15;
 #endif
 constexpr uint32_t kRgbLedPwmHz = 5000;
+#if SPEAKER_DIAGNOSTIC
+// GPIO26 is DAC channel 1 and feeds the 8002A amplifier input. GPIO25 (DAC
+// channel 0) is the touch reset and must stay untouched.
+constexpr int kSpeaker = 26;
+#endif
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
 constexpr uint32_t kSpiReadHz = 16000000;
 constexpr bool kUseDma = LCD_USE_DMA != 0;
@@ -177,6 +194,107 @@ class ActiveLowRgbLed final {
 };
 
 ActiveLowRgbLed status_led;
+
+#if SPEAKER_DIAGNOSTIC
+// Plays a queue of short tones without blocking the main loop. Tones come
+// from the DAC's hardware cosine generator: a clean sine with only four
+// volume steps (0, -6, -12, -18 dB). Even -18 dB is clearly audible through
+// the 8002A; finer volume needs DMA sample playback.
+class SpeakerSequencer final {
+ public:
+  enum class Source : uint8_t { kSilence, kSine };
+
+  struct Tone {
+    Source source;
+    uint32_t frequency_hz;
+    dac_cosine_atten_t attenuation;
+    uint32_t duration_ms;
+    const char* label;
+  };
+
+  void begin() {
+    gpio_reset_pin(static_cast<gpio_num_t>(board::kSpeaker));
+    gpio_pullup_dis(static_cast<gpio_num_t>(board::kSpeaker));
+  }
+
+  void play(const Tone* tones, size_t count) {
+    releaseSine();
+    queue_ = tones;
+    queue_length_ = count;
+    next_index_ = 0;
+    tone_ends_ms_ = runtime::milliseconds();
+    playing_ = true;
+  }
+
+  bool playing() const { return playing_; }
+
+  void update(uint32_t now) {
+    if (!playing_ || static_cast<int32_t>(now - tone_ends_ms_) < 0) {
+      return;
+    }
+    releaseSine();
+    if (next_index_ >= queue_length_) {
+      playing_ = false;
+      return;
+    }
+    const Tone& tone = queue_[next_index_++];
+    start(tone);
+    tone_ends_ms_ = now + tone.duration_ms;
+  }
+
+ private:
+  void start(const Tone& tone) {
+    if (tone.label != nullptr) {
+      runtime::logPrintf("speaker: %s\n", tone.label);
+    }
+    if (tone.source == Source::kSine) {
+      dac_cosine_config_t config = {};
+      config.chan_id = DAC_CHAN_1;
+      config.freq_hz = tone.frequency_hz;
+      config.clk_src = DAC_COSINE_CLK_SRC_DEFAULT;
+      config.atten = tone.attenuation;
+      config.phase = DAC_COSINE_PHASE_0;
+      config.offset = 0;
+      config.flags.force_set_freq = true;
+      if (dac_cosine_new_channel(&config, &sine_) != ESP_OK ||
+          dac_cosine_start(sine_) != ESP_OK) {
+        runtime::logLine("speaker: DAC cosine start FAILED");
+        releaseSine();
+      }
+    }
+  }
+
+  void releaseSine() {
+    if (sine_ == nullptr) {
+      return;
+    }
+    dac_cosine_stop(sine_);
+    dac_cosine_del_channel(sine_);
+    sine_ = nullptr;
+  }
+
+  const Tone* queue_ = nullptr;
+  size_t queue_length_ = 0;
+  size_t next_index_ = 0;
+  uint32_t tone_ends_ms_ = 0;
+  bool playing_ = false;
+  dac_cosine_handle_t sine_ = nullptr;
+};
+
+using Tone = SpeakerSequencer::Tone;
+using ToneSource = SpeakerSequencer::Source;
+
+const Tone kSpeakerSelfTest[] = {
+    {ToneSource::kSine, 1000, DAC_COSINE_ATTEN_DB_18, 80, "boot chirp, -18 dB"},
+    {ToneSource::kSine, 2000, DAC_COSINE_ATTEN_DB_18, 80, nullptr},
+};
+
+const Tone kSpeakerTapBeep[] = {
+    {ToneSource::kSine, 2000, DAC_COSINE_ATTEN_DB_18, 60, nullptr},
+};
+
+SpeakerSequencer speaker;
+#endif
 
 #if TOUCH_DIAGNOSTIC
 enum class TestMode : uint8_t {
@@ -657,7 +775,9 @@ void drawTouchBackground() {
   display.drawString("GT911 POLLING / DRAW WITH UP TO 5 FINGERS",
                      display.width() / 2, 10);
   display.setTextDatum(textdatum_t::bottom_center);
-  display.drawString("SDA 33 / SCL 32 / RST 25 / INT UNUSED",
+  display.drawString(SPEAKER_DIAGNOSTIC
+                         ? "SDA 33 / SCL 32 / RST 25 / SPEAKER 26: TAP TO BEEP"
+                         : "SDA 33 / SCL 32 / RST 25 / INT UNUSED",
                      display.width() / 2, display.height() - 8);
 }
 
@@ -694,6 +814,12 @@ void updateTouchDiagnostic(uint32_t now) {
     drawTouchMarker(points[i], i);
     previous_touch_points[i] = points[i];
   }
+#if SPEAKER_DIAGNOSTIC
+  if (count > 0 && old_count == 0 && !speaker.playing()) {
+    speaker.play(kSpeakerTapBeep,
+                 sizeof(kSpeakerTapBeep) / sizeof(kSpeakerTapBeep[0]));
+  }
+#endif
   if (count > 0) {
     last_touch_active_ms = now;
     ++touch_event_count;
@@ -769,6 +895,13 @@ void initializeFixture() {
 
   runtime::logPrintf("logical display: %d x %d\n", display.width(), display.height());
   runtime::logLine("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
+#if SPEAKER_DIAGNOSTIC
+  speaker.begin();
+  runtime::logPrintf("speaker: GPIO%d (DAC channel 1) to 8002A; self-test\n",
+                     board::kSpeaker);
+  speaker.play(kSpeakerSelfTest,
+               sizeof(kSpeakerSelfTest) / sizeof(kSpeakerSelfTest[0]));
+#endif
 #if TOUCH_DIAGNOSTIC
   const bool touch_ready = display.initTouchController();
   runtime::logPrintf(
@@ -802,6 +935,9 @@ void runFixtureIteration() {
   // of holding its lock until the next frame.
   finishDmaTransfer(false);
   const uint32_t now = runtime::milliseconds();
+#if SPEAKER_DIAGNOSTIC
+  speaker.update(now);
+#endif
   switch (mode) {
 #if TOUCH_DIAGNOSTIC
     case TestMode::kTouch:

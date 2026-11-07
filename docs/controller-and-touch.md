@@ -10,9 +10,10 @@ The ESP32 has a native TWAI controller, so an MCP2515 is unnecessary on this tar
 | --- | ---: | --- |
 | TWAI TX | 22 | Output-capable and exposed |
 | TWAI RX | 35 | Input-only and exposed; suitable for CAN RX |
+| Speaker (8002A input, DAC channel 1) | 26 | Verified audible; see the bring-up README |
 | GT911 interrupt | 21 | MCU and header routing verified, but the touch-controller INT signal is grounded by this board revision's PCB error |
 
-The intended allocation on this board is therefore GPIO22 for TWAI TX and GPIO35 for TWAI RX. GPIO21 is reserved for touch on a corrected/new board and must not also be assigned to CAN.
+The intended allocation on this board is therefore GPIO22 for TWAI TX and GPIO35 for TWAI RX. On the headers, connector CN1 carries GND, GPIO22, GPIO21, and 3V3, and connector P3 carries GND, GPIO35, GPIO22, and GPIO21. A transceiver module therefore takes power and TX from CN1, but its RX must come from GPIO35 on P3. GPIO21 on either header is the grounded touch net. GPIO21 is reserved for touch on a corrected/new board and must not also be assigned to CAN.
 
 For an always-powered prototype, a TCAN3404-Q1 is a good 3.3 V single-supply transceiver. A permanently installed, hard-power-gated design benefits more from a transceiver with a battery-domain supply, remote wake, and an inhibit output; see [OBD power and shutdown](obd-power-and-shutdown.md). Neither arrangement adds a 120-ohm terminator at the OBD tap.
 

@@ -22,6 +22,21 @@ The fixture's front RGB LED is also initialized as active-low PWM on GPIO
 4/16/17 for red/green/blue. The public driver accepts conventional intensities
 (`0` off, `255` maximum) and starts dark; it does not delay the display test.
 
+## Speaker
+
+The fixture's 8002A amplifier is fed from GPIO26, which is DAC channel 1.
+The native ESP-IDF build drives it with the DAC's hardware cosine generator:
+a short two-note chirp at boot and a 60 ms beep on each new touch, both at
+-18 dB. The generator has only four volume steps (0, -6, -12, -18 dB). Even
+-18 dB is clearly audible with the attached speaker, and 0 dB is very loud.
+Finer volume control or sounds with an envelope need DMA sample playback
+(DAC continuous mode). GPIO25, DAC channel 0, is the touch reset and is never
+used for audio. The Arduino rollback builds have no speaker support.
+
+Verified on the fixture (2026-11-06): sines at all four volume steps and at
+500 Hz to 4 kHz were audible, along with an LEDC square wave that is no longer
+built.
+
 ## Touch diagnostic
 
 The default `esp32-3248s035c-idf-touch` environment runs a polled GT911
