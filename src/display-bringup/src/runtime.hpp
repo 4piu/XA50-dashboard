@@ -89,22 +89,23 @@ inline void writeOutput(int pin, bool high) {
 #endif
 }
 
-inline void configurePwmTimer(uint32_t frequency_hz) {
+inline void configurePwmTimer(uint32_t frequency_hz, int timer = 3) {
 #if NATIVE_ESP_IDF
   ledc_timer_config_t config = {};
   config.speed_mode = LEDC_HIGH_SPEED_MODE;
   config.duty_resolution = LEDC_TIMER_8_BIT;
-  config.timer_num = LEDC_TIMER_3;
+  config.timer_num = static_cast<ledc_timer_t>(timer);
   config.freq_hz = frequency_hz;
   config.clk_cfg = LEDC_AUTO_CLK;
   ESP_ERROR_CHECK(ledc_timer_config(&config));
 #else
   (void)frequency_hz;
+  (void)timer;
 #endif
 }
 
 inline void attachPwm(int pin, int channel, uint32_t frequency_hz,
-                      uint32_t initial_duty) {
+                      uint32_t initial_duty, int timer = 3) {
 #if NATIVE_ESP_IDF
   (void)frequency_hz;
   ledc_channel_config_t config = {};
@@ -112,11 +113,12 @@ inline void attachPwm(int pin, int channel, uint32_t frequency_hz,
   config.speed_mode = LEDC_HIGH_SPEED_MODE;
   config.channel = static_cast<ledc_channel_t>(channel);
   config.intr_type = LEDC_INTR_DISABLE;
-  config.timer_sel = LEDC_TIMER_3;
+  config.timer_sel = static_cast<ledc_timer_t>(timer);
   config.duty = initial_duty;
   config.hpoint = 0;
   ESP_ERROR_CHECK(ledc_channel_config(&config));
 #else
+  (void)timer;
   ledcSetup(channel, frequency_hz, 8);
   ledcWrite(channel, initial_duty);
   ledcAttachPin(pin, channel);

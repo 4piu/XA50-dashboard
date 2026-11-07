@@ -88,6 +88,17 @@ constexpr int kRgbLedGreenPwmChannel = 14;
 constexpr int kRgbLedBluePwmChannel = 15;
 #endif
 constexpr uint32_t kRgbLedPwmHz = 5000;
+// The backlight has its own PWM timer above hearing: at 5 kHz the 8002A
+// picked it up as a loud whine. Duty 255 is full brightness.
+constexpr uint32_t kLcdBacklightPwmHz = 25000;
+#if NATIVE_ESP_IDF
+constexpr int kLcdBacklightPwmChannel = 4;
+constexpr int kLcdBacklightPwmTimer = 2;
+#else
+// Arduino pairs channels on a timer; 10/11 are free.
+constexpr int kLcdBacklightPwmChannel = 10;
+constexpr int kLcdBacklightPwmTimer = 2;
+#endif
 #if SPEAKER_DIAGNOSTIC
 // GPIO26 is DAC channel 1 and feeds the 8002A amplifier input. GPIO25 (DAC
 // channel 0) is the touch reset and must stay untouched.
@@ -719,6 +730,7 @@ class DiagTest final {
   }
 
   const char* line(int index) const { return lines_[index]; }
+  bool polling() const { return polling_; }
 
  private:
   static constexpr uint32_t kRequestIntervalMs = 125;
@@ -733,7 +745,7 @@ class DiagTest final {
   void setStatus() {
     snprintf(lines_[0], sizeof(lines_[0]), "%s",
              polling_ ? "POLLING 0x7D2, 1 DID / 125 ms"
-                      : "IDLE - tap to poll 0x7D2");
+                      : "IDLE - press POLL for 0x7D2");
     dirty_ = true;
   }
 
@@ -1374,6 +1386,11 @@ void drawTouchMarker(const lgfx::touch_point_t& point, size_t index) {
   display.drawLine(point.x, point.y - 5, point.x, point.y + 5, TFT_BLACK);
 }
 
+#if DIAG_DIAGNOSTIC
+void handleDiagTouch(const lgfx::touch_point_t* points, uint8_t count,
+                     uint8_t old_count);
+#endif
+
 void updateTouchDiagnostic(uint32_t now) {
   if (static_cast<int32_t>(now - next_touch_poll_ms) < 0) {
     return;
@@ -1390,9 +1407,7 @@ void updateTouchDiagnostic(uint32_t now) {
     can_diagnostic.nextMode();
   }
 #elif DIAG_DIAGNOSTIC
-  if (count > 0 && old_count == 0) {
-    diag_test.toggle();
-  }
+  handleDiagTouch(points, count, old_count);
 #else
   for (uint8_t i = 0; i < old_count; ++i) {
     eraseTouchMarker(previous_touch_points[i]);
@@ -1503,6 +1518,9 @@ void renderCanDiagnostic() {
 #if DIAG_DIAGNOSTIC
 constexpr uint16_t kDiagBackground = 0x0841;
 
+void drawBacklightSlider();
+void drawPollButton();
+
 void drawDiagBackground() {
   display.fillScreen(kDiagBackground);
   display.setTextSize(2);
@@ -1510,10 +1528,80 @@ void drawDiagBackground() {
   display.setTextDatum(textdatum_t::top_center);
   display.drawString("DIAG 0x7D2  TX 22 / RX 21", display.width() / 2, 12);
   display.setTextSize(1);
+  drawBacklightSlider();
+  drawPollButton();
+}
+
+// Slider and POLL button along the bottom edge.
+constexpr int kSliderX = 16;
+constexpr int kSliderY = 266;
+constexpr int kSliderWidth = 300;
+constexpr int kSliderHeight = 24;
+constexpr int kButtonX = 352;
+constexpr int kButtonY = 256;
+constexpr int kButtonWidth = 112;
+constexpr int kButtonHeight = 44;
+uint8_t backlight_duty = 255;
+
+bool inside(const lgfx::touch_point_t& point, int x, int y, int width,
+            int height, int margin) {
+  return point.x >= x - margin && point.x < x + width + margin &&
+         point.y >= y - margin && point.y < y + height + margin;
+}
+
+void drawBacklightSlider() {
+  finishDmaTransfer(true);
+  const int filled = backlight_duty * kSliderWidth / 255;
+  display.fillRect(kSliderX, kSliderY, filled, kSliderHeight, TFT_YELLOW);
+  display.fillRect(kSliderX + filled, kSliderY, kSliderWidth - filled,
+                   kSliderHeight, TFT_DARKGREY);
+  display.drawRect(kSliderX - 1, kSliderY - 1, kSliderWidth + 2,
+                   kSliderHeight + 2, TFT_WHITE);
+  char text[24];
+  snprintf(text, sizeof(text), "BACKLIGHT %3d/255", backlight_duty);
+  display.setTextSize(1);
+  display.setTextDatum(textdatum_t::bottom_left);
   display.setTextColor(TFT_LIGHTGREY, kDiagBackground);
-  display.setTextDatum(textdatum_t::bottom_center);
-  display.drawString("TAP TO START / STOP POLLING", display.width() / 2,
-                     display.height() - 8);
+  display.setTextPadding(kSliderWidth / 2);
+  display.drawString(text, kSliderX, kSliderY - 4);
+  display.setTextPadding(0);
+}
+
+void drawPollButton() {
+  finishDmaTransfer(true);
+  const bool polling = diag_test.polling();
+  const uint16_t color = polling ? TFT_RED : TFT_DARKGREEN;
+  display.fillRoundRect(kButtonX, kButtonY, kButtonWidth, kButtonHeight, 8,
+                        color);
+  display.setTextSize(2);
+  display.setTextDatum(textdatum_t::middle_center);
+  display.setTextColor(TFT_WHITE, color);
+  display.drawString(polling ? "STOP" : "POLL", kButtonX + kButtonWidth / 2,
+                     kButtonY + kButtonHeight / 2);
+  display.setTextSize(1);
+}
+
+void handleDiagTouch(const lgfx::touch_point_t* points, uint8_t count,
+                     uint8_t old_count) {
+  if (count == 0) {
+    return;
+  }
+  const lgfx::touch_point_t& point = points[0];
+  if (old_count == 0 &&
+      inside(point, kButtonX, kButtonY, kButtonWidth, kButtonHeight, 8)) {
+    diag_test.toggle();
+    drawPollButton();
+    return;
+  }
+  if (inside(point, kSliderX, kSliderY, kSliderWidth, kSliderHeight, 16)) {
+    const int x = std::min(std::max(point.x - kSliderX, 0), kSliderWidth);
+    const uint8_t duty = static_cast<uint8_t>(x * 255 / kSliderWidth);
+    if (duty != backlight_duty) {
+      backlight_duty = duty;
+      runtime::writePwm(board::kLcdBacklightPwmChannel, duty);
+      drawBacklightSlider();
+    }
+  }
 }
 
 #if LIGHT_DIAGNOSTIC
@@ -1538,7 +1626,7 @@ void renderDiagTest() {
   display.setTextPadding(display.width() - 32);
   for (int i = 0; i < DiagTest::kLineCount; ++i) {
     display.setTextColor(i == 0 ? TFT_CYAN : TFT_WHITE, kDiagBackground);
-    display.drawString(diag_test.line(i), 16, 44 + i * 28);
+    display.drawString(diag_test.line(i), 16, 40 + i * 24);
   }
   display.setTextPadding(0);
   display.setTextSize(1);
@@ -1582,7 +1670,11 @@ void initializeFixture() {
   display.init();
   display.setRotation(board::kRotation);
   display.setColorDepth(16);
-  runtime::writeOutput(board::kLcdBacklight, true);
+  runtime::configurePwmTimer(board::kLcdBacklightPwmHz,
+                             board::kLcdBacklightPwmTimer);
+  runtime::attachPwm(board::kLcdBacklight, board::kLcdBacklightPwmChannel,
+                     board::kLcdBacklightPwmHz, 255,
+                     board::kLcdBacklightPwmTimer);
 
   runtime::logPrintf("logical display: %d x %d\n", display.width(), display.height());
   runtime::logLine("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
@@ -1656,6 +1748,7 @@ void runFixtureIteration() {
       // 'r' on the serial console does the same as a tap.
       if (getchar() == 'r') {
         diag_test.toggle();
+        drawPollButton();
       }
       diag_test.update(runtime::milliseconds());
       renderDiagTest();

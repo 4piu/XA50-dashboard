@@ -11,7 +11,8 @@ compared without changing the board configuration or diagnostic logic.
 
 The staged diagnostic currently uses:
 
-- ST7796 at 480x320 landscape;
+- ST7796 at 480x320 landscape (rotation 3: SD slot, CN1, and P1 on the
+  bottom edge), colour inversion off;
 - 80 MHz SPI on the accepted development fixture, after clean 24 and 40 MHz
   baselines;
 - selectable synchronous or asynchronous DMA LovyanGFX writes;
@@ -21,6 +22,17 @@ The staged diagnostic currently uses:
 The fixture's front RGB LED is also initialized as active-low PWM on GPIO
 4/16/17 for red/green/blue. The public driver accepts conventional intensities
 (`0` off, `255` maximum) and starts dark; it does not delay the display test.
+
+## Backlight and light sensor
+
+The backlight on GPIO27 dims smoothly with LEDC PWM (user, 2026-11-07). It
+runs at 25 kHz on its own timer: at 5 kHz the 8002A picked it up as a loud
+whine. The diagnostic screen has a slider for it.
+
+The front photoresistor R21 is on GPIO34 (ADC1 channel 6), read at 0 dB
+attenuation (about 0-1 V). Covered it reads 4095, dim light varies, and
+daylight reads near 0, so it suits night dimming but cannot tell bright
+light levels apart. The diagnostic screen shows it at the bottom left.
 
 ## Speaker
 
@@ -46,8 +58,8 @@ built.
 
 The default native build (`DIAG_DIAGNOSTIC=1` in `src/CMakeLists.txt`) runs
 the [`xa50_diag`](../../components/xa50_diag/README.md) library against
-Hybrid Control (`0x7D2`). A tap, or `r` on the serial console, starts or
-stops polling. The test opens the session when needed, then reads one DID
+Hybrid Control (`0x7D2`). The POLL/STOP button, or `r` on the serial
+console, starts or stops polling. The test opens the session when needed, then reads one DID
 every 125 ms in rotation, keeping the protocol's 100 ms minimum between
 requests to one ECU. It prints the raw bytes, shows the decoded value, and
 reopens the session after `7F 22 7F`.
