@@ -42,20 +42,31 @@ built.
 The default native build (`DIAG_DIAGNOSTIC=1` in `src/CMakeLists.txt`) runs
 the [`xa50_diag`](../../components/xa50_diag/README.md) library against
 Hybrid Control (`0x7D2`). A tap, or `r` on the serial console, starts or
-stops polling. Each second the test opens the session if needed, reads DIDs
-`1F5B`, `1F0D`, `1F9A`, and `1817` (all verified in `signals.csv`), prints
-the raw bytes, and shows an example decode. It reopens the session after
-`7F 22 7F`.
+stops polling. The test opens the session when needed, then reads one DID
+every 125 ms in rotation, keeping the protocol's 100 ms minimum between
+requests to one ECU. It prints the raw bytes, shows the decoded value, and
+reopens the session after `7F 22 7F`.
 
-Verified on the bench (2026-11-06) against `tools/fake-ecu.py` on a CANable.
-The session opened in 25-30 ms. Single-frame reads took 2-11 ms, and the
-multi-frame `1F9A` read with flow control took about 21 ms. `1817` took
-about 322 ms: a `78` reply, then a multi-frame reply after the fake ECU's
-300 ms delay. A fifth DID, `F190`, returned negative `31`. It was then
-removed from the test, because `F190` is the standard UDS VIN DID and a real
-ECU may answer it. After the fake ECU dropped the
-session, reads returned `7F` and the next cycle reopened it. With nothing
-answering, the session timed out at 1 s per cycle.
+Every signal is verified in `signals.csv` and can be changed while parked:
+
+| DID | Bits | Signal | Change it by |
+| --- | --- | --- | --- |
+| `1043` | 15 | Stop Light Switch | brake pedal |
+| `1060` | 0..7 | Accelerator Position | accelerator in P |
+| `1061` | 0..7 | Shift Position | shifting with the brake held |
+| `1090` | 0..15 | Steering Angle | turning the wheel |
+| `106E` | 0..7 | A/C Consumption Power | A/C on/off |
+| `15EE` | 0..15 | Auxiliary Battery Voltage | READY vs IG-ON |
+| `1F9A` | 16..31, 32..47 | HV battery voltage and current (multi-frame reply) | A/C on/off |
+
+Verified on the bench (2026-11-07) against `tools/fake-ecu.py` on a CANable.
+The session opened in about 30 ms, and single-frame reads took 2-13 ms.
+`1F9A` took about 320 ms: a `78` reply, then a multi-frame reply after the
+fake ECU's 300 ms delay. Over 53 reads, the shortest gap between request starts
+was 120 ms. After the fake ECU dropped the session, one read got `7F` and
+the session was reopened. An earlier version also verified negative `31`
+(on `F190`, since removed as the UDS VIN DID) and a 1 s timeout with
+nothing answering.
 
 ## CAN diagnostic (bench only)
 

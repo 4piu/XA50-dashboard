@@ -55,7 +55,7 @@ if (result.ok()) {
 
 ## Bench test
 
-`src/display-bringup` builds with `DIAG_DIAGNOSTIC=1` by default. It polls
-Hybrid Control once a second (a tap, or `r` on the serial console, starts and
-stops it). On the bench, `tools/fake-ecu.py` plays the ECU through a CANable
+`src/display-bringup` builds with `DIAG_DIAGNOSTIC=1` by default. It reads
+seven Hybrid Control DIDs that can be changed while parked, one every 125 ms
+(a tap, or `r` on the serial console, starts and stops it). On the bench, `tools/fake-ecu.py` plays the ECU through a CANable
 with slcan firmware. Its values are invented.

@@ -633,12 +633,20 @@ CanDiagnostic can_diagnostic;
 
 #if DIAG_DIAGNOSTIC
 // Exercises the xa50_diag library the way the app will: open a session with
-// Hybrid Control, read a few DIDs once a second, and reopen the session when
-// the ECU says it is closed. Raw bytes are printed; the decoded text shows how
-// an app applies bits() and a formula from signals.csv.
+// Hybrid Control, then read one DID every 125 ms in rotation (PROTOCOL.md asks
+// for at least 100 ms between requests to one ECU), and reopen the session
+// when the ECU says it is closed. The signals can all be changed while parked.
+// Raw bytes are printed; the decoded text shows how an app applies bits() and
+// a formula from signals.csv.
 class DiagTest final {
  public:
-  static constexpr int kLineCount = 7;
+  struct Read {
+    uint16_t did;
+    const char* name;
+  };
+
+  static constexpr int kStatusLines = 2;
+  static constexpr int kLineCount = kStatusLines + 7;
 
   void begin() {
     xa50_diag::Config config = {};
@@ -647,26 +655,25 @@ class DiagTest final {
     const esp_err_t result = xa50_diag::begin(config);
     runtime::logPrintf("diag: TWAI 500 kbit/s TX GPIO%d RX GPIO%d: %s\n",
                        board::kCanTx, board::kCanRx, esp_err_to_name(result));
-    snprintf(lines_[0], sizeof(lines_[0]), "IDLE - tap to poll 0x7D2");
-    dirty_ = true;
+    for (size_t i = 0; i < kReadCount; ++i) {
+      snprintf(lines_[kStatusLines + i], sizeof(lines_[0]), "%-6s -",
+               kReads[i].name);
+    }
+    setStatus();
   }
 
   void toggle() {
     polling_ = !polling_;
     session_open_ = false;
-    next_cycle_ms_ = runtime::milliseconds();
+    next_request_ms_ = runtime::milliseconds();
     runtime::logPrintf("diag: polling %s\n", polling_ ? "on" : "off");
-    snprintf(lines_[0], sizeof(lines_[0]), "%s",
-             polling_ ? "POLLING 0x7D2 every 1 s" : "IDLE - tap to poll 0x7D2");
-    dirty_ = true;
+    setStatus();
   }
 
   void update(uint32_t now) {
-    if (!polling_ || static_cast<int32_t>(now - next_cycle_ms_) < 0) {
+    if (!polling_ || static_cast<int32_t>(now - next_request_ms_) < 0) {
       return;
     }
-    next_cycle_ms_ = now + 1000;
-    ++cycle_;
     dirty_ = true;
 
     if (!session_open_) {
@@ -677,14 +684,17 @@ class DiagTest final {
                xa50_diag::statusName(result.status), result.code,
                static_cast<unsigned long>(runtime::milliseconds() - started));
       runtime::logPrintf("diag: %s\n", lines_[1]);
-      if (!session_open_) {
-        return;
-      }
+      // Three requests went out; retry a failed session after a second.
+      next_request_ms_ = now + (session_open_ ? kRequestIntervalMs : 1000);
+      return;
     }
 
-    for (size_t i = 0; i < kReadCount && session_open_; ++i) {
-      read(i);
+    read(next_read_);
+    next_read_ = (next_read_ + 1) % kReadCount;
+    if (next_read_ == 0) {
+      ++round_;
     }
+    next_request_ms_ = now + kRequestIntervalMs;
   }
 
   bool takeDirty() {
@@ -695,20 +705,22 @@ class DiagTest final {
 
   const char* line(int index) const { return lines_[index]; }
 
-  struct Read {
-    uint16_t did;
-    const char* name;
-  };
-
  private:
+  static constexpr uint32_t kRequestIntervalMs = 125;
   static constexpr xa50_diag::Ecu kEcu = xa50_diag::ecu(0x7D2);
   static constexpr Read kReads[] = {
-      {0x1F5B, "SOC"},
-      {0x1F0D, "speed"},
-      {0x1F9A, "HV V/I"},
-      {0x1817, "HV I ctl"},
+      {0x1043, "brake"},  {0x1060, "accel"}, {0x1061, "shift"},
+      {0x1090, "steer"},  {0x106E, "A/C"},   {0x15EE, "12V"},
+      {0x1F9A, "HV"},
   };
   static constexpr size_t kReadCount = sizeof(kReads) / sizeof(kReads[0]);
+
+  void setStatus() {
+    snprintf(lines_[0], sizeof(lines_[0]), "%s",
+             polling_ ? "POLLING 0x7D2, 1 DID / 125 ms"
+                      : "IDLE - tap to poll 0x7D2");
+    dirty_ = true;
+  }
 
   void read(size_t index) {
     const Read& item = kReads[index];
@@ -725,7 +737,7 @@ class DiagTest final {
     } else if (result.status == xa50_diag::Status::kNegative &&
                (result.code == 0x22 || result.code == 0x7E ||
                 result.code == 0x7F)) {
-      session_open_ = false;  // reopen on the next cycle
+      session_open_ = false;  // reopen before the next read
     }
 
     char hex[64] = "";
@@ -733,20 +745,17 @@ class DiagTest final {
     for (size_t i = 0; i < length && used < 58; ++i) {
       used += snprintf(hex + used, sizeof(hex) - used, "%02X ", data[i]);
     }
-    runtime::logPrintf("diag #%lu %04X %-8s %-9s %02X %3lums [%u] %s| %s\n",
-                       static_cast<unsigned long>(cycle_), item.did, item.name,
+    runtime::logPrintf("diag #%lu %04X %-5s %-9s %02X %3lums [%u] %s| %s\n",
+                       static_cast<unsigned long>(round_), item.did, item.name,
                        xa50_diag::statusName(result.status), result.code,
                        static_cast<unsigned long>(elapsed),
                        static_cast<unsigned>(length), hex, decoded);
-    if (2 + index < static_cast<size_t>(kLineCount)) {
-      if (result.ok()) {
-        snprintf(lines_[2 + index], sizeof(lines_[0]), "%04X %-8s %s",
-                 item.did, item.name, decoded);
-      } else {
-        snprintf(lines_[2 + index], sizeof(lines_[0]), "%04X %-8s %s %02X",
-                 item.did, item.name, xa50_diag::statusName(result.status),
-                 result.code);
-      }
+    char* line = lines_[kStatusLines + index];
+    if (result.ok()) {
+      snprintf(line, sizeof(lines_[0]), "%-6s %s", item.name, decoded);
+    } else {
+      snprintf(line, sizeof(lines_[0]), "%-6s %s %02X", item.name,
+               xa50_diag::statusName(result.status), result.code);
     }
   }
 
@@ -755,21 +764,35 @@ class DiagTest final {
                      char* out, size_t size) {
     using xa50_diag::bits;
     switch (did) {
-      case 0x1F5B:
-        snprintf(out, size, "%.1f %%", bits(data, length, 0, 7) * 20.0 / 51);
+      case 0x1043:  // Stop Light Switch
+        snprintf(out, size, "%s", bits(data, length, 15, 15) ? "ON" : "OFF");
         break;
-      case 0x1F0D:
-        snprintf(out, size, "%lu km/h",
-                 static_cast<unsigned long>(bits(data, length, 0, 7)));
+      case 0x1060:  // Accelerator Position
+        snprintf(out, size, "%.1f %%", bits(data, length, 0, 7) * 0.5);
         break;
-      case 0x1F9A:
+      case 0x1061: {  // Shift Position
+        const uint32_t raw = bits(data, length, 0, 7);
+        static const char* const kNames[] = {"P", "?", "R", "?", "N",
+                                             "?", "D", "?", "B"};
+        snprintf(out, size, "%s (raw %lu)", raw <= 8 ? kNames[raw] : "?",
+                 static_cast<unsigned long>(raw));
+        break;
+      }
+      case 0x1090:  // Steering Angle
+        snprintf(out, size, "%.1f deg",
+                 bits(data, length, 0, 15) * 0.1 - 3276.8);
+        break;
+      case 0x106E:  // A/C Consumption Power
+        snprintf(out, size, "%.2f kW", bits(data, length, 0, 7) * 0.05);
+        break;
+      case 0x15EE:  // Auxiliary Battery Voltage
+        snprintf(out, size, "%.2f V",
+                 bits(data, length, 0, 15) * 0.001220703125);
+        break;
+      case 0x1F9A:  // Hybrid/EV Battery Voltage and Current
         snprintf(out, size, "%.1f V %.1f A",
                  bits(data, length, 16, 31) * 0.015625,
                  xa50_diag::toSigned(bits(data, length, 32, 47), 16) * 0.1);
-        break;
-      case 0x1817:
-        snprintf(out, size, "%.2f A",
-                 bits(data, length, 0, 15) * 0.01 - 327.68);
         break;
       default:
         snprintf(out, size, "(raw only)");
@@ -780,9 +803,10 @@ class DiagTest final {
   bool polling_ = false;
   bool session_open_ = false;
   bool dirty_ = true;
-  uint32_t cycle_ = 0;
-  uint32_t next_cycle_ms_ = 0;
-  char lines_[kLineCount][48] = {};
+  size_t next_read_ = 0;
+  uint32_t round_ = 1;
+  uint32_t next_request_ms_ = 0;
+  char lines_[kLineCount][40] = {};
 };
 
 constexpr DiagTest::Read DiagTest::kReads[];
@@ -1441,7 +1465,7 @@ void renderDiagTest() {
   display.setTextPadding(display.width() - 32);
   for (int i = 0; i < DiagTest::kLineCount; ++i) {
     display.setTextColor(i == 0 ? TFT_CYAN : TFT_WHITE, kDiagBackground);
-    display.drawString(diag_test.line(i), 16, 52 + i * 34);
+    display.drawString(diag_test.line(i), 16, 44 + i * 28);
   }
   display.setTextPadding(0);
   display.setTextSize(1);

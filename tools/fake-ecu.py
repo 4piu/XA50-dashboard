@@ -24,13 +24,27 @@ import serial
 REQUEST_ID = 0x7D2
 RESPONSE_ID = REQUEST_ID + 8
 SESSION_TIMEOUT_S = 5.0
-PENDING_DID = 0x1817
+PENDING_DID = 0x1F9A
 PENDING_DELAY_S = 0.3
 
 
 def did_data(did, t):
     """Invented reply data for a DID, varying slowly with time t."""
     wave = math.sin(t / 5)
+    step = int(t / 3)  # changes every 3 s, like a driver's input
+    if did == 0x1043:  # bit 15 stop light switch
+        return bytes([0x00, step & 1])
+    if did == 0x1060:  # accelerator, raw * 0.5 %
+        return bytes([int(max(0.0, 60 * wave))])
+    if did == 0x1061:  # shift position 0 P, 2 R, 4 N, 6 D, 8 B; meter byte
+        position = [0, 2, 4, 6, 8][step % 5]
+        return bytes([position, {0: 1, 2: 2, 4: 4, 6: 8, 8: 16}[position]])
+    if did == 0x1090:  # steering, raw * 0.1 - 3276.8 deg
+        return int((90 * wave + 3276.8) / 0.1).to_bytes(2, "big")
+    if did == 0x106E:  # A/C power, raw * 0.05 kW
+        return bytes([40 if step % 2 else 0])
+    if did == 0x15EE:  # 12 V battery, raw * 0.001220703125 V
+        return int(14.2 / 0.001220703125).to_bytes(2, "big")
     if did == 0x1F5B:  # SOC, raw * 20 / 51 %
         return bytes([int(150 + 10 * wave)])
     if did == 0x1F0D:  # vehicle speed, km/h
