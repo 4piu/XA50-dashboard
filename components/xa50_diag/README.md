@@ -35,8 +35,11 @@ if (result.ok()) {
 - Handles single-frame and multi-frame replies (up to 4095 bytes) and keeps
   waiting after `7F <service> 78`, up to `pending_timeout_ms` (10 s).
 - Each reply, and each consecutive frame, must arrive within
-  `reply_timeout_ms` (1 s). Late replies to an earlier request are discarded
-  before the next request is sent.
+  `reply_timeout_ms` (1 s). A positive reply must echo the request (`7E 00`,
+  `50 03`, `62 <DID>`); replies to earlier requests are skipped.
+- While nothing acknowledges (bus unplugged), the controller keeps resending
+  the current request. Each new request first clears unsent ones, so after
+  reconnection replies match again within one request and values are fresh.
 - Results: `ok`, `timeout`, `negative` (with the code), `bad reply`, or
   `bus error`. After bus-off the controller recovers on later calls.
 - `openSession` accepts a negative reply to `3E 00`, as the protocol allows.

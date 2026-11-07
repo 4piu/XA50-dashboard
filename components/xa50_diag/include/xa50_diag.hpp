@@ -29,7 +29,7 @@ enum class Status : uint8_t {
   kOk,
   kTimeout,      // no (complete) reply in time
   kNegative,     // 7F <service> <code>; see Result::code
-  kBadReply,     // malformed ISO-TP, wrong service/DID, or too long
+  kBadReply,     // malformed ISO-TP, or data longer than the buffer
   kBusError,     // transmit failed; the controller recovers on later calls
 };
 

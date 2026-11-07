@@ -115,8 +115,10 @@ Status receiveMessage(Ecu ecu, uint32_t timeout_ms, size_t* length) {
   return Status::kOk;
 }
 
-// Sends a single-frame request and waits for the reply to that service,
-// skipping 7F <service> 78 (still working).
+// Sends a single-frame request and waits for its reply: a positive reply
+// echoes the request after the service byte (7E 00, 50 03, 62 <DID>).
+// Replies to earlier requests and 7F <service> 78 (still working) are
+// skipped.
 Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
   if (!started_) {
     return {Status::kBusError, 0};
@@ -124,7 +126,9 @@ Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
   if (!ensureRunning()) {
     return {Status::kBusError, 0};
   }
-  // Drop late replies to an earlier request that timed out.
+  // Drop requests still queued while the bus was down (nothing
+  // acknowledged them), and late replies to earlier requests.
+  twai_clear_transmit_queue();
   twai_message_t stale = {};
   while (twai_receive(&stale, 0) == ESP_OK) {
   }
@@ -149,10 +153,12 @@ Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
       }
       return {Status::kNegative, message_[2]};
     }
-    if (message_[0] != static_cast<uint8_t>(service + 0x40)) {
-      return {Status::kBadReply, 0};
+    if (*length >= count &&
+        message_[0] == static_cast<uint8_t>(service + 0x40) &&
+        memcmp(&message_[1], &bytes[1], count - 1) == 0) {
+      return {Status::kOk, 0};
     }
-    return {Status::kOk, 0};
+    // A reply to an earlier request: keep waiting for ours.
   }
 }
 
@@ -214,8 +220,7 @@ Result readDid(Ecu ecu, uint16_t did, uint8_t* data, size_t capacity,
   if (!result.ok()) {
     return result;
   }
-  if (size < 3 || message_[1] != read[1] || message_[2] != read[2] ||
-      size - 3 > capacity) {
+  if (size - 3 > capacity) {
     return {Status::kBadReply, 0};
   }
   *length = size - 3;
