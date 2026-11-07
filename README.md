@@ -1,8 +1,8 @@
 # XA50 dashboard
 
-This repository reserves the application boundary for a future read-only secondary dash. Application development is intentionally deferred while the telemetry catalog and hardware transport are validated.
+This repository holds a future read-only secondary dash for the XA50. Signal verification on the vehicle is finished; application development has not started. The code here so far is display and touch bring-up for the ESP32 test fixture.
 
-The dashboard will consume a versioned, curated signal list from [`toyota-telemetry-XA50`](https://github.com/4piu/toyota-telemetry-XA50) (`signals.csv` and `PROTOCOL.md`), never the unreviewed bulk candidate atlas. How signals are found and verified is described in [`toyota-telemetry-tools`](https://github.com/4piu/toyota-telemetry-tools/blob/main/docs/how-it-works.md).
+The dashboard will consume a versioned profile generated from the published signal list in [`toyota-telemetry-XA50`](https://github.com/4piu/toyota-telemetry-XA50) (`signals.csv` and `PROTOCOL.md`); see [the acquisition contract](docs/acquisition-contract.md). How signals are found and verified is described in [`toyota-telemetry-tools`](https://github.com/4piu/toyota-telemetry-tools/blob/main/docs/how-it-works.md).
 
 ## Initial boundaries
 
