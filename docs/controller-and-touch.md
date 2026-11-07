@@ -9,11 +9,13 @@ The ESP32 has a native TWAI controller, so an MCP2515 is unnecessary on this tar
 | Function | GPIO | Status |
 | --- | ---: | --- |
 | TWAI TX | 22 | Output-capable and exposed |
-| TWAI RX | 35 | Input-only and exposed; suitable for CAN RX |
+| TWAI RX | 21 | Input/output, exposed, and connected to the module; free because touch is polled |
+| Spare input | 35 | Input-only, on P3 only |
 | Speaker (8002A input, DAC channel 1) | 26 | Verified audible; see the bring-up README |
-| GT911 interrupt | 21 | MCU and header routing verified, but the touch-controller INT signal is grounded by this board revision's PCB error |
 
-The intended allocation on this board is therefore GPIO22 for TWAI TX and GPIO35 for TWAI RX. On the headers, connector CN1 carries GND, GPIO22, GPIO21, and 3V3, and connector P3 carries GND, GPIO35, GPIO22, and GPIO21. A transceiver module therefore takes power and TX from CN1, but its RX must come from GPIO35 on P3. GPIO21 on either header is the grounded touch net. GPIO21 is reserved for touch on a corrected/new board and must not also be assigned to CAN.
+Connector CN1 carries GND, GPIO22, GPIO21, and 3V3, and connector P3 carries GND, GPIO35, GPIO22, and GPIO21. The allocation on this board is GPIO22 for TWAI TX and GPIO21 for TWAI RX, so a 3.3 V transceiver module such as an SN65HVD230 (VP230) takes power, ground, TX, and RX from CN1 alone.
+
+The board's PCB error is on the touch controller side: the GT911 INT pin is tied to ground instead of being routed to GPIO21. GPIO21 itself is a normal pin, checked on the fixture (2026-11-06) to connect to the WROOM-32 module and not to ground. Because the touch driver polls and never uses an interrupt pin, GPIO21 is free for CAN. A corrected or new board that routes GT911 INT to GPIO21 would need CAN RX moved (GPIO35 is the input-only alternative).
 
 For an always-powered prototype, a TCAN3404-Q1 is a good 3.3 V single-supply transceiver. A permanently installed, hard-power-gated design benefits more from a transceiver with a battery-domain supply, remote wake, and an inhibit output; see [OBD power and shutdown](obd-power-and-shutdown.md). Neither arrangement adds a 120-ohm terminator at the OBD tap.
 
@@ -70,8 +72,8 @@ The GT911 documentation requires the INT pin to participate in reset-time I2C-ad
 
 The development fixture now has a working polling implementation in the
 display bring-up firmware. Its verified wiring is I2C1 SDA GPIO33, SCL GPIO32,
-reset GPIO25, with the grounded GPIO21 interrupt omitted from the software
-configuration. The controller responds at `0x5D` and reported product `911`,
+reset GPIO25, with no interrupt pin in the software configuration (the GT911
+INT pin is grounded). The controller responds at `0x5D` and reported product `911`,
 firmware `0x1060`, and a configured 320x480 sensor area. After the LCD's
 landscape rotation, the graphics driver returned coordinates in the logical
 480x320 screen range.
@@ -80,9 +82,9 @@ The implementation measured 126 idle polls in five seconds and switched to
 roughly 83 Hz during contact. Clean release records were captured, and the
 full five-point multitouch visualization passed. Storage and drawing are sized
 for all five GT911 contacts. This establishes that polling retains the
-controller's complete multitouch capability on this board. It does not make
-GPIO21 usable—the pin remains physically tied to ground and must never be
-driven.
+controller's complete multitouch capability on this board. The driver must
+keep its interrupt pin unset: GPIO21 is used for CAN RX, and the GT911 INT pin
+itself is grounded.
 
 ### ESP-IDF migration
 

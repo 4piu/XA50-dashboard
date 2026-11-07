@@ -42,10 +42,10 @@ built.
 The default `esp32-3248s035c-idf-touch` environment runs a polled GT911
 diagnostic; `esp32-3248s035c-touch` provides the Arduino parity build. The
 verified fixture wiring is I2C1 SDA GPIO33, SCL GPIO32, reset GPIO25, address
-`0x5D`, at 400 kHz. The nominal GPIO21 interrupt is deliberately configured as
-absent because this PCB revision ties the GT911 INT net to ground. This both
-forces register polling and prevents the software from attempting to drive the
-grounded line during wake-up.
+`0x5D`, at 400 kHz. No interrupt pin is configured, because this PCB revision
+ties the GT911 INT pin to ground instead of routing it to GPIO21. This forces
+register polling and keeps the driver off GPIO21, which is free and reserved
+for CAN RX.
 
 The live controller identified itself as product `911`, firmware `0x1060`,
 configured for 320x480. With the LCD rotated to 480x320 landscape, LovyanGFX

@@ -87,7 +87,7 @@ OBD pin 16
 TCAN1043 INH -- conditioned enable ------------+-- automotive 5 V buck -- display/ESP32
 
 OBD 6/14 ------------------------------ TCAN1043 CANH/CANL
-ESP32 22/35 --------------------------- TCAN1043 TXD/RXD through VIO=3.3 V
+ESP32 22/21 --------------------------- TCAN1043 TXD/RXD through VIO=3.3 V
 ```
 
 The TCAN1043-Q1 is an example of this architecture. In sleep, VSUP and the low-power bus monitor remain alive while VCC, VIO, the regulator, and processor may be off. A qualified CAN wake-up pattern makes INH active and enables the main supply. Firmware later requests the transceiver's go-to-sleep transition; after the transition, INH becomes high impedance and the main regulator turns off.
