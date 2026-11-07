@@ -66,6 +66,12 @@ resistor, and nothing else on the bus. Self-test read back 19 of 19 frames
 with no bus errors (TEC and REC 0). Normal mode failed every frame with an
 acknowledgement error, as expected without a second node.
 
+Two-node test, same day: a CANable (slcan firmware) joined the bench bus with
+its own terminator on, giving one 120 ohm resistor at each end, and a common
+ground. In normal mode the CANable acknowledged and received 29 of 29 ESP32
+frames in sequence. The ESP32 received 3 of 3 CANable frames (ID `0x123`)
+with correct data. There were no bus errors, and TEC and REC stayed at 0.
+
 ## Touch diagnostic
 
 The default `esp32-3248s035c-idf-touch` environment runs a polled GT911
