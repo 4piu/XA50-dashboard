@@ -37,9 +37,27 @@ Verified on the fixture (2026-11-06): sines at all four volume steps and at
 500 Hz to 4 kHz were audible, along with an LEDC square wave that is no longer
 built.
 
+## Diagnostic library test
+
+The default native build (`DIAG_DIAGNOSTIC=1` in `src/CMakeLists.txt`) runs
+the [`xa50_diag`](../../components/xa50_diag/README.md) library against
+Hybrid Control (`0x7D2`). A tap, or `r` on the serial console, starts or
+stops polling. Each second the test opens the session if needed, reads DIDs
+`1F5B`, `1F0D`, `1F9A`, `1817`, and `F190`, prints the raw bytes, and shows
+an example decode. It reopens the session after `7F 22 7F`.
+
+Verified on the bench (2026-11-06) against `tools/fake-ecu.py` on a CANable.
+The session opened in 25-30 ms. Single-frame reads took 2-11 ms, and the
+multi-frame `1F9A` read with flow control took about 21 ms. `1817` took
+about 322 ms: a `78` reply, then a multi-frame reply after the fake ECU's
+300 ms delay. `F190` returned negative `31`. After the fake ECU dropped the
+session, reads returned `7F` and the next cycle reopened it. With nothing
+answering, the session timed out at 1 s per cycle.
+
 ## CAN diagnostic (bench only)
 
-The native ESP-IDF build also runs a 500 kbit/s CAN link test on TWAI with TX
+Set `CAN_DIAGNOSTIC=1` and `DIAG_DIAGNOSTIC=0` to build the raw link test
+instead. That build runs a 500 kbit/s CAN link test on TWAI with TX
 GPIO22 and RX GPIO21, both on connector CN1 next to 3V3 and GND, which power a
 3.3 V transceiver such as an SN65HVD230 (VP230). In this build the touch
 screen shows the CAN status instead of finger markers, and each tap (or `m`

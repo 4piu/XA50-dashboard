@@ -32,12 +32,24 @@
 #define CAN_DIAGNOSTIC 0
 #endif
 
-#if CAN_DIAGNOSTIC && !(NATIVE_ESP_IDF && TOUCH_DIAGNOSTIC)
-#error "The CAN diagnostic needs the native ESP-IDF touch build"
+#ifndef DIAG_DIAGNOSTIC
+#define DIAG_DIAGNOSTIC 0
+#endif
+
+#if (CAN_DIAGNOSTIC || DIAG_DIAGNOSTIC) && !(NATIVE_ESP_IDF && TOUCH_DIAGNOSTIC)
+#error "The CAN and diagnostic tests need the native ESP-IDF touch build"
+#endif
+
+#if CAN_DIAGNOSTIC && DIAG_DIAGNOSTIC
+#error "CAN_DIAGNOSTIC and DIAG_DIAGNOSTIC both own the TWAI controller"
 #endif
 
 #if CAN_DIAGNOSTIC
 #include "driver/twai.h"
+#endif
+
+#if DIAG_DIAGNOSTIC
+#include "xa50_diag.hpp"
 #endif
 
 namespace board {
@@ -73,7 +85,7 @@ constexpr uint32_t kRgbLedPwmHz = 5000;
 // channel 0) is the touch reset and must stay untouched.
 constexpr int kSpeaker = 26;
 #endif
-#if CAN_DIAGNOSTIC
+#if CAN_DIAGNOSTIC || DIAG_DIAGNOSTIC
 // Both on connector CN1 (GND, IO22, IO21, 3V3) with the transceiver supply.
 constexpr int kCanTx = 22;
 constexpr int kCanRx = 21;
@@ -619,6 +631,165 @@ class CanDiagnostic final {
 CanDiagnostic can_diagnostic;
 #endif
 
+#if DIAG_DIAGNOSTIC
+// Exercises the xa50_diag library the way the app will: open a session with
+// Hybrid Control, read a few DIDs once a second, and reopen the session when
+// the ECU says it is closed. Raw bytes are printed; the decoded text shows how
+// an app applies bits() and a formula from signals.csv.
+class DiagTest final {
+ public:
+  static constexpr int kLineCount = 7;
+
+  void begin() {
+    xa50_diag::Config config = {};
+    config.tx_gpio = board::kCanTx;
+    config.rx_gpio = board::kCanRx;
+    const esp_err_t result = xa50_diag::begin(config);
+    runtime::logPrintf("diag: TWAI 500 kbit/s TX GPIO%d RX GPIO%d: %s\n",
+                       board::kCanTx, board::kCanRx, esp_err_to_name(result));
+    snprintf(lines_[0], sizeof(lines_[0]), "IDLE - tap to poll 0x7D2");
+    dirty_ = true;
+  }
+
+  void toggle() {
+    polling_ = !polling_;
+    session_open_ = false;
+    next_cycle_ms_ = runtime::milliseconds();
+    runtime::logPrintf("diag: polling %s\n", polling_ ? "on" : "off");
+    snprintf(lines_[0], sizeof(lines_[0]), "%s",
+             polling_ ? "POLLING 0x7D2 every 1 s" : "IDLE - tap to poll 0x7D2");
+    dirty_ = true;
+  }
+
+  void update(uint32_t now) {
+    if (!polling_ || static_cast<int32_t>(now - next_cycle_ms_) < 0) {
+      return;
+    }
+    next_cycle_ms_ = now + 1000;
+    ++cycle_;
+    dirty_ = true;
+
+    if (!session_open_) {
+      const uint32_t started = runtime::milliseconds();
+      const xa50_diag::Result result = xa50_diag::openSession(kEcu);
+      session_open_ = result.ok();
+      snprintf(lines_[1], sizeof(lines_[1]), "session %s %02X %lums",
+               xa50_diag::statusName(result.status), result.code,
+               static_cast<unsigned long>(runtime::milliseconds() - started));
+      runtime::logPrintf("diag: %s\n", lines_[1]);
+      if (!session_open_) {
+        return;
+      }
+    }
+
+    for (size_t i = 0; i < kReadCount && session_open_; ++i) {
+      read(i);
+    }
+  }
+
+  bool takeDirty() {
+    const bool dirty = dirty_;
+    dirty_ = false;
+    return dirty;
+  }
+
+  const char* line(int index) const { return lines_[index]; }
+
+  struct Read {
+    uint16_t did;
+    const char* name;
+  };
+
+ private:
+  static constexpr xa50_diag::Ecu kEcu = xa50_diag::ecu(0x7D2);
+  static constexpr Read kReads[] = {
+      {0x1F5B, "SOC"},
+      {0x1F0D, "speed"},
+      {0x1F9A, "HV V/I"},
+      {0x1817, "HV I ctl"},
+      {0xF190, "absent"},
+  };
+  static constexpr size_t kReadCount = sizeof(kReads) / sizeof(kReads[0]);
+
+  void read(size_t index) {
+    const Read& item = kReads[index];
+    uint8_t data[64];
+    size_t length = 0;
+    const uint32_t started = runtime::milliseconds();
+    const xa50_diag::Result result =
+        xa50_diag::readDid(kEcu, item.did, data, sizeof(data), &length);
+    const uint32_t elapsed = runtime::milliseconds() - started;
+
+    char decoded[24] = "";
+    if (result.ok()) {
+      decode(item.did, data, length, decoded, sizeof(decoded));
+    } else if (result.status == xa50_diag::Status::kNegative &&
+               (result.code == 0x22 || result.code == 0x7E ||
+                result.code == 0x7F)) {
+      session_open_ = false;  // reopen on the next cycle
+    }
+
+    char hex[64] = "";
+    int used = 0;
+    for (size_t i = 0; i < length && used < 58; ++i) {
+      used += snprintf(hex + used, sizeof(hex) - used, "%02X ", data[i]);
+    }
+    runtime::logPrintf("diag #%lu %04X %-8s %-9s %02X %3lums [%u] %s| %s\n",
+                       static_cast<unsigned long>(cycle_), item.did, item.name,
+                       xa50_diag::statusName(result.status), result.code,
+                       static_cast<unsigned long>(elapsed),
+                       static_cast<unsigned>(length), hex, decoded);
+    if (2 + index < static_cast<size_t>(kLineCount)) {
+      if (result.ok()) {
+        snprintf(lines_[2 + index], sizeof(lines_[0]), "%04X %-8s %s",
+                 item.did, item.name, decoded);
+      } else {
+        snprintf(lines_[2 + index], sizeof(lines_[0]), "%04X %-8s %s %02X",
+                 item.did, item.name, xa50_diag::statusName(result.status),
+                 result.code);
+      }
+    }
+  }
+
+  // Application-side decoding, from signals.csv.
+  static void decode(uint16_t did, const uint8_t* data, size_t length,
+                     char* out, size_t size) {
+    using xa50_diag::bits;
+    switch (did) {
+      case 0x1F5B:
+        snprintf(out, size, "%.1f %%", bits(data, length, 0, 7) * 20.0 / 51);
+        break;
+      case 0x1F0D:
+        snprintf(out, size, "%lu km/h",
+                 static_cast<unsigned long>(bits(data, length, 0, 7)));
+        break;
+      case 0x1F9A:
+        snprintf(out, size, "%.1f V %.1f A",
+                 bits(data, length, 16, 31) * 0.015625,
+                 xa50_diag::toSigned(bits(data, length, 32, 47), 16) * 0.1);
+        break;
+      case 0x1817:
+        snprintf(out, size, "%.2f A",
+                 bits(data, length, 0, 15) * 0.01 - 327.68);
+        break;
+      default:
+        snprintf(out, size, "(raw only)");
+        break;
+    }
+  }
+
+  bool polling_ = false;
+  bool session_open_ = false;
+  bool dirty_ = true;
+  uint32_t cycle_ = 0;
+  uint32_t next_cycle_ms_ = 0;
+  char lines_[kLineCount][48] = {};
+};
+
+constexpr DiagTest::Read DiagTest::kReads[];
+DiagTest diag_test;
+#endif
+
 #if TOUCH_DIAGNOSTIC
 enum class TestMode : uint8_t {
   kTouch = 0,
@@ -1134,6 +1305,10 @@ void updateTouchDiagnostic(uint32_t now) {
   if (count > 0 && old_count == 0) {
     can_diagnostic.nextMode();
   }
+#elif DIAG_DIAGNOSTIC
+  if (count > 0 && old_count == 0) {
+    diag_test.toggle();
+  }
 #else
   for (uint8_t i = 0; i < old_count; ++i) {
     eraseTouchMarker(previous_touch_points[i]);
@@ -1241,6 +1416,39 @@ void renderCanDiagnostic() {
 }
 #endif
 
+#if DIAG_DIAGNOSTIC
+constexpr uint16_t kDiagBackground = 0x0841;
+
+void drawDiagBackground() {
+  display.fillScreen(kDiagBackground);
+  display.setTextSize(2);
+  display.setTextColor(TFT_WHITE, kDiagBackground);
+  display.setTextDatum(textdatum_t::top_center);
+  display.drawString("DIAG 0x7D2  TX 22 / RX 21", display.width() / 2, 12);
+  display.setTextSize(1);
+  display.setTextColor(TFT_LIGHTGREY, kDiagBackground);
+  display.setTextDatum(textdatum_t::bottom_center);
+  display.drawString("TAP TO START / STOP POLLING", display.width() / 2,
+                     display.height() - 8);
+}
+
+void renderDiagTest() {
+  if (!diag_test.takeDirty()) {
+    return;
+  }
+  finishDmaTransfer(true);
+  display.setTextDatum(textdatum_t::top_left);
+  display.setTextSize(2);
+  display.setTextPadding(display.width() - 32);
+  for (int i = 0; i < DiagTest::kLineCount; ++i) {
+    display.setTextColor(i == 0 ? TFT_CYAN : TFT_WHITE, kDiagBackground);
+    display.drawString(diag_test.line(i), 16, 52 + i * 34);
+  }
+  display.setTextPadding(0);
+  display.setTextSize(1);
+}
+#endif
+
 void probeScanlineReadback() {
   int minimum = INT_MAX;
   int maximum = INT_MIN;
@@ -1302,6 +1510,9 @@ void initializeFixture() {
 #if CAN_DIAGNOSTIC
   drawCanBackground();
   can_diagnostic.begin();
+#elif DIAG_DIAGNOSTIC
+  drawDiagBackground();
+  diag_test.begin();
 #else
   drawTouchBackground();
 #endif
@@ -1342,6 +1553,13 @@ void runFixtureIteration() {
       }
       can_diagnostic.update(now);
       renderCanDiagnostic();
+#elif DIAG_DIAGNOSTIC
+      // 'r' on the serial console does the same as a tap.
+      if (getchar() == 'r') {
+        diag_test.toggle();
+      }
+      diag_test.update(runtime::milliseconds());
+      renderDiagTest();
 #endif
       break;
 #else

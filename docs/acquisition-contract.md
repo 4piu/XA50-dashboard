@@ -66,8 +66,8 @@ Follow `PROTOCOL.md` in the XA50 repository. In short:
 ## Candidate components
 
 - `profile`: validates and loads the generated signal profile.
-- `transport`: ESP32 TWAI, PCAN, SocketCAN/ISO-TP, or MCU bridge backend.
-- `acquisition`: per-ECU session and DID polling state machines over the allowlisted conversation.
+- `transport`: [`components/xa50_diag`](../components/xa50_diag/README.md) on the ESP32 TWAI: session setup, DID reads, and ISO-TP. Its API can only send the frames above.
+- `acquisition`: the app's scheduler. It picks the DIDs, paces them per ECU, reopens sessions, and decodes with `bits()` and the formulas.
 - `store`: latest sample plus bounded history and health counters.
 - `ui`: dashboard views independent of bus libraries.
 - `fixtures/tests`: sanitized payloads that exercise layout, conversion, invalid/stale, and transport failures.
