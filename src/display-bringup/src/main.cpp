@@ -228,9 +228,7 @@ ActiveLowRgbLed status_led;
 // Plays a queue of short tones without blocking the main loop. Tones come
 // from the DAC's hardware cosine generator: a clean sine with only four
 // volume steps (0, -6, -12, -18 dB). Even -18 dB is clearly audible through
-// the 8002A; finer volume needs DMA sample playback. Between tones GPIO26 is
-// a digital output held low: floating, the amp hissed, and a DAC held at
-// mid-scale gave a high-pitched tone.
+// the 8002A; finer volume needs DMA sample playback.
 class SpeakerSequencer final {
  public:
   enum class Source : uint8_t { kSilence, kSine };
@@ -243,7 +241,10 @@ class SpeakerSequencer final {
     const char* label;
   };
 
-  void begin() { hold(); }
+  void begin() {
+    gpio_reset_pin(static_cast<gpio_num_t>(board::kSpeaker));
+    gpio_pullup_dis(static_cast<gpio_num_t>(board::kSpeaker));
+  }
 
   void play(const Tone* tones, size_t count) {
     releaseSine();
@@ -276,7 +277,6 @@ class SpeakerSequencer final {
       runtime::logPrintf("speaker: %s\n", tone.label);
     }
     if (tone.source == Source::kSine) {
-      releaseHold();
       dac_cosine_config_t config = {};
       config.chan_id = DAC_CHAN_1;
       config.freq_hz = tone.frequency_hz;
@@ -300,20 +300,6 @@ class SpeakerSequencer final {
     dac_cosine_stop(sine_);
     dac_cosine_del_channel(sine_);
     sine_ = nullptr;
-    hold();
-  }
-
-  static void hold() {
-    const auto pin = static_cast<gpio_num_t>(board::kSpeaker);
-    gpio_reset_pin(pin);
-    gpio_pullup_dis(pin);
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
-    gpio_set_level(pin, 0);
-  }
-
-  static void releaseHold() {
-    const auto pin = static_cast<gpio_num_t>(board::kSpeaker);
-    gpio_set_direction(pin, GPIO_MODE_DISABLE);
   }
 
   const Tone* queue_ = nullptr;
