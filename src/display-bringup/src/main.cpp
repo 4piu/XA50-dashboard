@@ -28,6 +28,18 @@
 #include "driver/dac_cosine.h"
 #endif
 
+#ifndef CAN_DIAGNOSTIC
+#define CAN_DIAGNOSTIC 0
+#endif
+
+#if CAN_DIAGNOSTIC && !(NATIVE_ESP_IDF && TOUCH_DIAGNOSTIC)
+#error "The CAN diagnostic needs the native ESP-IDF touch build"
+#endif
+
+#if CAN_DIAGNOSTIC
+#include "driver/twai.h"
+#endif
+
 namespace board {
 constexpr int kLcdMosi = 13;
 constexpr int kLcdMiso = 12;
@@ -60,6 +72,11 @@ constexpr uint32_t kRgbLedPwmHz = 5000;
 // GPIO26 is DAC channel 1 and feeds the 8002A amplifier input. GPIO25 (DAC
 // channel 0) is the touch reset and must stay untouched.
 constexpr int kSpeaker = 26;
+#endif
+#if CAN_DIAGNOSTIC
+// Both on connector CN1 (GND, IO22, IO21, 3V3) with the transceiver supply.
+constexpr int kCanTx = 22;
+constexpr int kCanRx = 21;
 #endif
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
 constexpr uint32_t kSpiReadHz = 16000000;
@@ -294,6 +311,312 @@ const Tone kSpeakerTapBeep[] = {
 };
 
 SpeakerSequencer speaker;
+#endif
+
+#if CAN_DIAGNOSTIC
+// Bench-only CAN link test at 500 kbit/s. It boots listen-only (never
+// transmits or acknowledges); a tap cycles to self-test (frames read back
+// through the transceiver without another node) and to normal (a second
+// node such as PCAN must acknowledge). Test frames use ID 0x321, are single
+// shot, and must never be sent on the vehicle.
+class CanDiagnostic final {
+ public:
+  enum class Mode : uint8_t { kListen, kSelfTest, kNormal };
+
+  void begin() { install(Mode::kListen); }
+
+  void nextMode() {
+    switch (mode_) {
+      case Mode::kListen:
+        install(Mode::kSelfTest);
+        break;
+      case Mode::kSelfTest:
+        install(Mode::kNormal);
+        break;
+      case Mode::kNormal:
+        install(Mode::kListen);
+        break;
+    }
+  }
+
+  void update(uint32_t now) {
+    if (!installed_) {
+      return;
+    }
+    readAlerts();
+    receiveFrames();
+
+    twai_status_info_t status = {};
+    if (twai_get_status_info(&status) == ESP_OK) {
+      status_ = status;
+      if (status.state == TWAI_STATE_BUS_OFF) {
+        ++bus_off_count_;
+        runtime::logLine("CAN: bus-off; restarting the controller");
+        install(mode_);
+        return;
+      }
+    }
+
+    if (mode_ != Mode::kListen &&
+        static_cast<int32_t>(now - next_tx_ms_) >= 0) {
+      next_tx_ms_ = now + kTxIntervalMs;
+      transmit();
+    }
+
+    if (now - last_report_ms_ >= 1000) {
+      last_report_ms_ = now;
+      report();
+      dirty_ = true;
+    }
+  }
+
+  const char* modeName() const {
+    switch (mode_) {
+      case Mode::kListen:
+        return "LISTEN-ONLY (no transmit)";
+      case Mode::kSelfTest:
+        return "SELF-TEST (no other node)";
+      case Mode::kNormal:
+        return "NORMAL (needs a second node)";
+    }
+    return "?";
+  }
+
+  bool takeDirty() {
+    const bool dirty = dirty_;
+    dirty_ = false;
+    return dirty;
+  }
+
+  void describe(char lines[][64], size_t count) const {
+    if (count < 6) {
+      return;
+    }
+    snprintf(lines[0], 64, "%s", modeName());
+    snprintf(lines[1], 64, "sent %lu  ok %lu  failed %lu",
+             static_cast<unsigned long>(tx_sent_),
+             static_cast<unsigned long>(tx_ok_),
+             static_cast<unsigned long>(tx_failed_));
+    snprintf(lines[2], 64, "echo %lu  bad echo %lu  other rx %lu",
+             static_cast<unsigned long>(rx_echo_),
+             static_cast<unsigned long>(rx_echo_bad_),
+             static_cast<unsigned long>(rx_other_));
+    snprintf(lines[3], 64, "bus err %lu  TEC %lu  REC %lu  bus-off %lu",
+             static_cast<unsigned long>(bus_errors_),
+             static_cast<unsigned long>(status_.tx_error_counter),
+             static_cast<unsigned long>(status_.rx_error_counter),
+             static_cast<unsigned long>(bus_off_count_));
+    snprintf(lines[4], 64, "%s", verdict());
+    snprintf(lines[5], 64, "last rx %s", last_rx_);
+  }
+
+  // A short status word for the LED: 0 idle, 1 good, 2 failing.
+  int health() const {
+    if (mode_ == Mode::kListen) {
+      return rx_other_ > 0 ? 1 : 0;
+    }
+    if (tx_sent_ == 0) {
+      return 0;
+    }
+    return recent_ok_ ? 1 : 2;
+  }
+
+ private:
+  static constexpr uint32_t kTestId = 0x321;
+  static constexpr uint32_t kTxIntervalMs = 200;
+
+  void uninstall() {
+    if (!installed_) {
+      return;
+    }
+    twai_stop();
+    twai_driver_uninstall();
+    installed_ = false;
+  }
+
+  void install(Mode mode) {
+    uninstall();
+    mode_ = mode;
+    twai_mode_t twai_mode = TWAI_MODE_LISTEN_ONLY;
+    if (mode == Mode::kSelfTest) {
+      twai_mode = TWAI_MODE_NO_ACK;
+    } else if (mode == Mode::kNormal) {
+      twai_mode = TWAI_MODE_NORMAL;
+    }
+    twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(
+        static_cast<gpio_num_t>(board::kCanTx),
+        static_cast<gpio_num_t>(board::kCanRx), twai_mode);
+    general.rx_queue_len = 16;
+    general.alerts_enabled = TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_TX_FAILED |
+                             TWAI_ALERT_BUS_ERROR | TWAI_ALERT_ERR_PASS |
+                             TWAI_ALERT_BUS_OFF | TWAI_ALERT_RX_QUEUE_FULL;
+    const twai_timing_config_t timing = TWAI_TIMING_CONFIG_500KBITS();
+    const twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+    esp_err_t result = twai_driver_install(&general, &timing, &filter);
+    if (result == ESP_OK) {
+      result = twai_start();
+      if (result != ESP_OK) {
+        twai_driver_uninstall();
+      }
+    }
+    installed_ = result == ESP_OK;
+    resetCounters();
+    runtime::logPrintf("CAN: %s, 500 kbit/s, TX GPIO%d RX GPIO%d: %s\n",
+                       modeName(), board::kCanTx, board::kCanRx,
+                       installed_ ? "started" : esp_err_to_name(result));
+  }
+
+  void resetCounters() {
+    tx_sent_ = tx_ok_ = tx_failed_ = 0;
+    rx_echo_ = rx_echo_bad_ = rx_other_ = 0;
+    bus_errors_ = 0;
+    window_ok_ = window_failed_ = 0;
+    recent_ok_ = false;
+    status_ = {};
+    snprintf(last_rx_, sizeof(last_rx_), "-");
+    next_tx_ms_ = runtime::milliseconds() + kTxIntervalMs;
+    last_report_ms_ = runtime::milliseconds();
+    dirty_ = true;
+  }
+
+  void transmit() {
+    twai_message_t message = {};
+    message.identifier = kTestId;
+    message.data_length_code = 8;
+    message.ss = 1;  // single shot: no automatic retransmission
+    message.self = mode_ == Mode::kSelfTest ? 1 : 0;
+    const uint32_t sequence = tx_sent_ + 1;
+    message.data[0] = 'X';
+    message.data[1] = 'A';
+    message.data[2] = '5';
+    message.data[3] = '0';
+    message.data[4] = static_cast<uint8_t>(sequence >> 24);
+    message.data[5] = static_cast<uint8_t>(sequence >> 16);
+    message.data[6] = static_cast<uint8_t>(sequence >> 8);
+    message.data[7] = static_cast<uint8_t>(sequence);
+    if (twai_transmit(&message, 0) == ESP_OK) {
+      ++tx_sent_;
+    }
+  }
+
+  void readAlerts() {
+    uint32_t alerts = 0;
+    if (twai_read_alerts(&alerts, 0) != ESP_OK) {
+      return;
+    }
+    if (alerts & TWAI_ALERT_TX_SUCCESS) {
+      ++tx_ok_;
+      ++window_ok_;
+    }
+    if (alerts & TWAI_ALERT_TX_FAILED) {
+      ++tx_failed_;
+      ++window_failed_;
+    }
+    if (alerts & TWAI_ALERT_BUS_ERROR) {
+      ++bus_errors_;
+    }
+    // A listen-only controller reports itself error passive by design.
+    if ((alerts & TWAI_ALERT_ERR_PASS) && mode_ != Mode::kListen) {
+      runtime::logLine("CAN: error passive");
+    }
+    if (alerts & TWAI_ALERT_RX_QUEUE_FULL) {
+      runtime::logLine("CAN: receive queue full, frames lost");
+    }
+  }
+
+  void receiveFrames() {
+    twai_message_t message = {};
+    while (twai_receive(&message, 0) == ESP_OK) {
+      const bool echo = message.identifier == kTestId && !message.extd &&
+                        message.data_length_code == 8 &&
+                        memcmp(message.data, "XA50", 4) == 0;
+      if (echo) {
+        ++rx_echo_;
+        const uint32_t sequence =
+            (static_cast<uint32_t>(message.data[4]) << 24) |
+            (static_cast<uint32_t>(message.data[5]) << 16) |
+            (static_cast<uint32_t>(message.data[6]) << 8) | message.data[7];
+        if (sequence == 0 || sequence > tx_sent_) {
+          ++rx_echo_bad_;
+        }
+        continue;
+      }
+      ++rx_other_;
+      int used = snprintf(last_rx_, sizeof(last_rx_), "%s%03lX [%u]",
+                          message.extd ? "x" : "",
+                          static_cast<unsigned long>(message.identifier),
+                          static_cast<unsigned>(message.data_length_code));
+      for (uint8_t i = 0; i < message.data_length_code && i < 8; ++i) {
+        used += snprintf(last_rx_ + used, sizeof(last_rx_) - used, " %02X",
+                         message.data[i]);
+      }
+      runtime::logPrintf("CAN rx: %s\n", last_rx_);
+    }
+  }
+
+  const char* verdict() const {
+    if (!installed_) {
+      return "DRIVER NOT STARTED - check serial";
+    }
+    switch (mode_) {
+      case Mode::kListen:
+        return rx_other_ > 0 ? "receiving frames from the bus"
+                             : "waiting; tap to start transmitting";
+      case Mode::kSelfTest:
+        if (tx_sent_ == 0) return "starting";
+        if (recent_ok_ && rx_echo_ > 0) return "PASS: frames read back";
+        return "FAIL: no read-back; check TX/RX wiring, 3V3";
+      case Mode::kNormal:
+        if (tx_sent_ == 0) return "starting";
+        if (recent_ok_) return "PASS: second node acknowledges";
+        return "FAIL: no acknowledgement; is PCAN on, 500k?";
+    }
+    return "";
+  }
+
+  void report() {
+    recent_ok_ = window_ok_ > 0 && window_failed_ == 0;
+    if (mode_ != Mode::kListen || rx_other_ > 0) {
+      runtime::logPrintf(
+          "CAN %s: sent=%lu ok=%lu failed=%lu echo=%lu bad_echo=%lu "
+          "other_rx=%lu bus_err=%lu TEC=%lu REC=%lu\n",
+          mode_ == Mode::kListen     ? "listen"
+          : mode_ == Mode::kSelfTest ? "self-test"
+                                     : "normal",
+          static_cast<unsigned long>(tx_sent_),
+          static_cast<unsigned long>(tx_ok_),
+          static_cast<unsigned long>(tx_failed_),
+          static_cast<unsigned long>(rx_echo_),
+          static_cast<unsigned long>(rx_echo_bad_),
+          static_cast<unsigned long>(rx_other_),
+          static_cast<unsigned long>(bus_errors_),
+          static_cast<unsigned long>(status_.tx_error_counter),
+          static_cast<unsigned long>(status_.rx_error_counter));
+    }
+    window_ok_ = window_failed_ = 0;
+  }
+
+  Mode mode_ = Mode::kListen;
+  bool installed_ = false;
+  bool dirty_ = true;
+  bool recent_ok_ = false;
+  uint32_t tx_sent_ = 0;
+  uint32_t tx_ok_ = 0;
+  uint32_t tx_failed_ = 0;
+  uint32_t rx_echo_ = 0;
+  uint32_t rx_echo_bad_ = 0;
+  uint32_t rx_other_ = 0;
+  uint32_t bus_errors_ = 0;
+  uint32_t bus_off_count_ = 0;
+  uint32_t window_ok_ = 0;
+  uint32_t window_failed_ = 0;
+  uint32_t next_tx_ms_ = 0;
+  uint32_t last_report_ms_ = 0;
+  twai_status_info_t status_ = {};
+  char last_rx_[48] = "-";
+};
+
+CanDiagnostic can_diagnostic;
 #endif
 
 #if TOUCH_DIAGNOSTIC
@@ -807,6 +1130,11 @@ void updateTouchDiagnostic(uint32_t now) {
   const uint8_t old_count = previous_touch_count;
   ++touch_poll_count;
 
+#if CAN_DIAGNOSTIC
+  if (count > 0 && old_count == 0) {
+    can_diagnostic.nextMode();
+  }
+#else
   for (uint8_t i = 0; i < old_count; ++i) {
     eraseTouchMarker(previous_touch_points[i]);
   }
@@ -814,6 +1142,7 @@ void updateTouchDiagnostic(uint32_t now) {
     drawTouchMarker(points[i], i);
     previous_touch_points[i] = points[i];
   }
+#endif
 #if SPEAKER_DIAGNOSTIC
   if (count > 0 && old_count == 0 && !speaker.playing()) {
     speaker.play(kSpeakerTapBeep,
@@ -851,6 +1180,64 @@ void updateTouchDiagnostic(uint32_t now) {
       count > 0 || now - last_touch_active_ms < kTouchReleaseTailMs;
   next_touch_poll_ms = now +
                        (active_rate ? kTouchActivePollMs : kTouchIdlePollMs);
+}
+#endif
+
+#if CAN_DIAGNOSTIC
+constexpr uint16_t kCanBackground = 0x0841;
+constexpr int kCanLineCount = 6;
+constexpr int kCanFirstLineY = 64;
+constexpr int kCanLineHeight = 34;
+
+void drawCanBackground() {
+  display.fillScreen(kCanBackground);
+  display.setTextSize(2);
+  display.setTextColor(TFT_WHITE, kCanBackground);
+  display.setTextDatum(textdatum_t::top_center);
+  display.drawString("CAN 500k  TX 22 / RX 21", display.width() / 2, 12);
+  display.setTextSize(1);
+  display.setTextColor(TFT_LIGHTGREY, kCanBackground);
+  display.setTextDatum(textdatum_t::bottom_center);
+  display.drawString("BENCH ONLY - TAP TO CHANGE MODE", display.width() / 2,
+                     display.height() - 8);
+}
+
+void renderCanDiagnostic() {
+  if (!can_diagnostic.takeDirty()) {
+    return;
+  }
+  finishDmaTransfer(true);
+  char lines[kCanLineCount][64];
+  can_diagnostic.describe(lines, kCanLineCount);
+  display.setTextDatum(textdatum_t::top_left);
+  for (int i = 0; i < kCanLineCount; ++i) {
+    uint16_t color = TFT_WHITE;
+    if (i == 0) {
+      color = TFT_CYAN;
+    } else if (i == 4) {
+      color = strncmp(lines[i], "PASS", 4) == 0   ? TFT_GREEN
+              : strncmp(lines[i], "FAIL", 4) == 0 ? TFT_RED
+                                                  : TFT_YELLOW;
+    }
+    display.setTextSize(i == 0 || i == 4 ? 2 : 1);
+    display.setTextColor(color, kCanBackground);
+    display.setTextPadding(display.width() - 32);
+    display.drawString(lines[i], 16, kCanFirstLineY + i * kCanLineHeight);
+  }
+  display.setTextPadding(0);
+  display.setTextSize(1);
+
+  switch (can_diagnostic.health()) {
+    case 1:
+      status_led.setRgb(0, 24, 0);
+      break;
+    case 2:
+      status_led.setRgb(24, 0, 0);
+      break;
+    default:
+      status_led.off();
+      break;
+  }
 }
 #endif
 
@@ -897,7 +1284,7 @@ void initializeFixture() {
   runtime::logLine("RGB status LED: GPIO 4/16/17 (R/G/B), active-low PWM, off");
 #if SPEAKER_DIAGNOSTIC
   speaker.begin();
-  runtime::logPrintf("speaker: GPIO%d (DAC channel 1) to 8002A; self-test\n",
+  runtime::logPrintf("speaker: GPIO%d (DAC channel 1) to 8002A; tap to beep\n",
                      board::kSpeaker);
   speaker.play(kSpeakerSelfTest,
                sizeof(kSpeakerSelfTest) / sizeof(kSpeakerSelfTest[0]));
@@ -912,7 +1299,12 @@ void initializeFixture() {
   if (touch_ready) {
     reportTouchIdentity();
   }
+#if CAN_DIAGNOSTIC
+  drawCanBackground();
+  can_diagnostic.begin();
+#else
   drawTouchBackground();
+#endif
   mode_started_ms = runtime::milliseconds();
   last_touch_active_ms = runtime::milliseconds() - kTouchReleaseTailMs;
   next_touch_poll_ms = runtime::milliseconds();
@@ -942,6 +1334,15 @@ void runFixtureIteration() {
 #if TOUCH_DIAGNOSTIC
     case TestMode::kTouch:
       updateTouchDiagnostic(now);
+#if CAN_DIAGNOSTIC
+      // 'm' on the serial console does the same as a tap (stdin is
+      // non-blocking without a UART driver installed).
+      if (getchar() == 'm') {
+        can_diagnostic.nextMode();
+      }
+      can_diagnostic.update(now);
+      renderCanDiagnostic();
+#endif
       break;
 #else
     case TestMode::kSolid:

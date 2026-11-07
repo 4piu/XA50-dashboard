@@ -37,6 +37,35 @@ Verified on the fixture (2026-11-06): sines at all four volume steps and at
 500 Hz to 4 kHz were audible, along with an LEDC square wave that is no longer
 built.
 
+## CAN diagnostic (bench only)
+
+The native ESP-IDF build also runs a 500 kbit/s CAN link test on TWAI with TX
+GPIO22 and RX GPIO21, both on connector CN1 next to 3V3 and GND, which power a
+3.3 V transceiver such as an SN65HVD230 (VP230). In this build the touch
+screen shows the CAN status instead of finger markers, and each tap (or `m`
+on the serial console) cycles through three modes:
+
+| Mode | Transmits | Purpose |
+| --- | --- | --- |
+| Listen-only (boot default) | Never; does not acknowledge | Logs any frames seen |
+| Self-test | 5 frames/s, no acknowledgement needed, read back | Checks TX/RX wiring and the transceiver without another node |
+| Normal | 5 frames/s, a second node must acknowledge | Two-node test with PCAN; logs frames from the other node |
+
+Test frames are ID `0x321`, data `58 41 35 30` (`XA50`) plus a 32-bit
+sequence number, and are sent single-shot, with no automatic retransmission.
+They are not part of the vehicle protocol. **Never run self-test or normal
+mode on the vehicle.** The serial console reports counters once a second; the
+LED is green while the test passes and red while it fails.
+
+For a lone bench test, keep the transceiver module's 120 ohm resistor fitted.
+Do not short CANH to CANL, because that holds the bus recessive. Remove the
+resistor before connecting to the OBD port.
+
+Verified on the fixture (2026-11-06) with a VP230 module, its 120 ohm
+resistor, and nothing else on the bus. Self-test read back 19 of 19 frames
+with no bus errors (TEC and REC 0). Normal mode failed every frame with an
+acknowledgement error, as expected without a second node.
+
 ## Touch diagnostic
 
 The default `esp32-3248s035c-idf-touch` environment runs a polled GT911
