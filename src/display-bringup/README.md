@@ -31,7 +31,12 @@ a short two-note chirp at boot and a 60 ms beep on each new touch, both at
 -18 dB is clearly audible with the attached speaker, and 0 dB is very loud.
 Finer volume control or sounds with an envelope need DMA sample playback
 (DAC continuous mode). GPIO25, DAC channel 0, is the touch reset and is never
-used for audio. The Arduino rollback builds have no speaker support.
+used for audio. Between tones the DAC is off and GPIO26 is left
+high-impedance. That is the quietest idle (user, by ear, 2026-11-07): a DAC
+held at mid-scale gave a high-pitched tone, and GPIO26 driven low gave
+popping at about 10 Hz. The 8002A's shutdown pin is tied to GND, so the amp
+is always on and some hiss remains. The Arduino rollback builds have no
+speaker support.
 
 Verified on the fixture (2026-11-06): sines at all four volume steps and at
 500 Hz to 4 kHz were audible, along with an LEDC square wave that is no longer

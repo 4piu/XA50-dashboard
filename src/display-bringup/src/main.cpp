@@ -20,6 +20,14 @@
 #define SPEAKER_DIAGNOSTIC 0
 #endif
 
+#ifndef LIGHT_DIAGNOSTIC
+#define LIGHT_DIAGNOSTIC 0
+#endif
+
+#if LIGHT_DIAGNOSTIC
+#include "esp_adc/adc_oneshot.h"
+#endif
+
 #if SPEAKER_DIAGNOSTIC && !NATIVE_ESP_IDF
 #error "The speaker diagnostic is implemented for native ESP-IDF only"
 #endif
@@ -95,6 +103,13 @@ constexpr uint32_t kSpiReadHz = 16000000;
 constexpr bool kUseDma = LCD_USE_DMA != 0;
 constexpr int kNativeWidth = 320;
 constexpr int kNativeHeight = 480;
+// Landscape with the SD slot, CN1, and P1 on the bottom edge.
+constexpr int kRotation = 3;
+#if LIGHT_DIAGNOSTIC
+// Front photoresistor R21, as on other boards of this family: GPIO34,
+// ADC1 channel 6 (to be confirmed by covering it).
+constexpr adc_channel_t kLightChannel = ADC_CHANNEL_6;
+#endif
 }  // namespace board
 
 class BoardDisplay final : public lgfx::LGFX_Device {
@@ -132,7 +147,7 @@ class BoardDisplay final : public lgfx::LGFX_Device {
       config.offset_y = 0;
       config.offset_rotation = 0;
       config.readable = true;
-      config.invert = true;
+      config.invert = false;  // true showed a negative image (user, 2026-11-07)
       config.rgb_order = false;
       config.dlen_16bit = false;
       config.bus_shared = false;
@@ -813,6 +828,52 @@ constexpr DiagTest::Read DiagTest::kReads[];
 DiagTest diag_test;
 #endif
 
+#if LIGHT_DIAGNOSTIC
+// Reads the photoresistor twice a second; covering R21 should move the value.
+class LightSensor final {
+ public:
+  void begin() {
+    adc_oneshot_unit_init_cfg_t unit = {};
+    unit.unit_id = ADC_UNIT_1;
+    adc_oneshot_chan_cfg_t channel = {};
+    // 0 dB (about 0-1 V): in daylight the divider sits near 0 V, and covered
+    // it reached only ~1100 of 4095 at 12 dB.
+    channel.atten = ADC_ATTEN_DB_0;
+    channel.bitwidth = ADC_BITWIDTH_12;
+    const esp_err_t result =
+        adc_oneshot_new_unit(&unit, &adc_) == ESP_OK
+            ? adc_oneshot_config_channel(adc_, board::kLightChannel, &channel)
+            : ESP_FAIL;
+    runtime::logPrintf("light: GPIO34 ADC1 channel 6: %s\n",
+                       esp_err_to_name(result));
+  }
+
+  // True when a new reading is available.
+  bool update(uint32_t now) {
+    if (adc_ == nullptr || static_cast<int32_t>(now - next_ms_) < 0) {
+      return false;
+    }
+    next_ms_ = now + 500;
+    int raw = 0;
+    if (adc_oneshot_read(adc_, board::kLightChannel, &raw) != ESP_OK) {
+      return false;
+    }
+    raw_ = raw;
+    runtime::logPrintf("light: %d\n", raw_);
+    return true;
+  }
+
+  int raw() const { return raw_; }
+
+ private:
+  adc_oneshot_unit_handle_t adc_ = nullptr;
+  uint32_t next_ms_ = 0;
+  int raw_ = -1;
+};
+
+LightSensor light_sensor;
+#endif
+
 #if TOUCH_DIAGNOSTIC
 enum class TestMode : uint8_t {
   kTouch = 0,
@@ -1455,6 +1516,18 @@ void drawDiagBackground() {
                      display.height() - 8);
 }
 
+#if LIGHT_DIAGNOSTIC
+void renderLight() {
+  char text[24];
+  snprintf(text, sizeof(text), "LIGHT %4d", light_sensor.raw());
+  finishDmaTransfer(true);
+  display.setTextSize(1);
+  display.setTextDatum(textdatum_t::bottom_left);
+  display.setTextColor(TFT_YELLOW, kDiagBackground);
+  display.drawString(text, 8, display.height() - 8);
+}
+#endif
+
 void renderDiagTest() {
   if (!diag_test.takeDirty()) {
     return;
@@ -1507,7 +1580,7 @@ void initializeFixture() {
   status_led.begin();
 
   display.init();
-  display.setRotation(1);
+  display.setRotation(board::kRotation);
   display.setColorDepth(16);
   runtime::writeOutput(board::kLcdBacklight, true);
 
@@ -1538,6 +1611,9 @@ void initializeFixture() {
   diag_test.begin();
 #else
   drawTouchBackground();
+#endif
+#if LIGHT_DIAGNOSTIC
+  light_sensor.begin();
 #endif
   mode_started_ms = runtime::milliseconds();
   last_touch_active_ms = runtime::milliseconds() - kTouchReleaseTailMs;
@@ -1583,6 +1659,11 @@ void runFixtureIteration() {
       }
       diag_test.update(runtime::milliseconds());
       renderDiagTest();
+#if LIGHT_DIAGNOSTIC
+      if (light_sensor.update(now)) {
+        renderLight();
+      }
+#endif
 #endif
       break;
 #else

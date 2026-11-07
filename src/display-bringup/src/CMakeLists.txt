@@ -1,7 +1,7 @@
 idf_component_register(
   SRCS "main.cpp"
   INCLUDE_DIRS "."
-  REQUIRES LovyanGFX driver esp_timer xa50_diag
+  REQUIRES LovyanGFX driver esp_adc esp_timer xa50_diag
 )
 
 # Keep the native-IDF configuration here so the same project also works with
@@ -12,6 +12,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
   LCD_USE_DMA=1
   TOUCH_DIAGNOSTIC=1
   SPEAKER_DIAGNOSTIC=1
+  LIGHT_DIAGNOSTIC=1
   # At most one of these two owns the TWAI controller.
   CAN_DIAGNOSTIC=0
   DIAG_DIAGNOSTIC=1
