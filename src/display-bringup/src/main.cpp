@@ -707,7 +707,6 @@ class DiagTest final {
       {0x1F0D, "speed"},
       {0x1F9A, "HV V/I"},
       {0x1817, "HV I ctl"},
-      {0xF190, "absent"},
   };
   static constexpr size_t kReadCount = sizeof(kReads) / sizeof(kReads[0]);
 
