@@ -658,21 +658,30 @@ CanDiagnostic can_diagnostic;
 #endif
 
 #if DIAG_DIAGNOSTIC
-// Exercises the xa50_diag library the way the app will: open a session with
-// Hybrid Control, then read one DID every 125 ms in rotation (PROTOCOL.md asks
-// for at least 100 ms between requests to one ECU), and reopen the session
-// when the ECU says it is closed. The signals can all be changed while parked.
-// Raw bytes are printed; the decoded text shows how an app applies bits() and
-// a formula from signals.csv.
+// Tests the dashboard's candidate signals (2026-11-08): regen and friction
+// braking, tire pressure, and the car's light sensor, across four modules,
+// two of them behind the gateway with 21 LL reads. One request at a time,
+// a short gap between requests, each module's session opened on its first
+// read and reopened when the module says it is closed. The brake values
+// change with the pedal while parked in READY. Raw bytes go to the serial
+// log; the screen shows decoded values where signals.csv gives a formula and
+// raw numbers where it does not.
 class DiagTest final {
  public:
+  struct Module {
+    const char* name;
+    xa50_diag::Ecu ecu;
+    xa50_diag::Session session;
+  };
   struct Read {
-    uint16_t did;
+    uint8_t module;  // index into kModules
+    bool local;      // 21 LL instead of 22 DID
+    uint16_t id;
     const char* name;
   };
 
   static constexpr int kStatusLines = 2;
-  static constexpr int kLineCount = kStatusLines + 7;
+  static constexpr int kLineCount = kStatusLines + 9;
 
   void begin() {
     xa50_diag::Config config = {};
@@ -682,7 +691,7 @@ class DiagTest final {
     runtime::logPrintf("diag: TWAI 500 kbit/s TX GPIO%d RX GPIO%d: %s\n",
                        board::kCanTx, board::kCanRx, esp_err_to_name(result));
     for (size_t i = 0; i < kReadCount; ++i) {
-      snprintf(lines_[kStatusLines + i], sizeof(lines_[0]), "%-6s -",
+      snprintf(lines_[kStatusLines + i], sizeof(lines_[0]), "%-5s -",
                kReads[i].name);
     }
     setStatus();
@@ -690,7 +699,10 @@ class DiagTest final {
 
   void toggle() {
     polling_ = !polling_;
-    session_open_ = false;
+    for (size_t i = 0; i < kModuleCount; ++i) {
+      session_open_[i] = false;
+      session_retry_ms_[i] = 0;
+    }
     next_request_ms_ = runtime::milliseconds();
     runtime::logPrintf("diag: polling %s\n", polling_ ? "on" : "off");
     setStatus();
@@ -701,26 +713,36 @@ class DiagTest final {
       return;
     }
     dirty_ = true;
+    const Read& item = kReads[next_read_];
+    const size_t m = item.module;
 
-    if (!session_open_) {
+    if (!session_open_[m]) {
+      if (static_cast<int32_t>(now - session_retry_ms_[m]) < 0) {
+        advance();  // this module's session waits for its retry
+        return;
+      }
+      const Module& module = kModules[m];
       const uint32_t started = runtime::milliseconds();
-      const xa50_diag::Result result = xa50_diag::openSession(kEcu);
-      session_open_ = result.ok();
-      snprintf(lines_[1], sizeof(lines_[1]), "session %s %02X %lums",
-               xa50_diag::statusName(result.status), result.code,
+      const xa50_diag::Result result =
+          xa50_diag::openSession(module.ecu, module.session);
+      session_open_[m] = result.ok();
+      snprintf(lines_[1], sizeof(lines_[1]), "%s session %s %02X %lums",
+               module.name, xa50_diag::statusName(result.status), result.code,
                static_cast<unsigned long>(runtime::milliseconds() - started));
       runtime::logPrintf("diag: %s\n", lines_[1]);
-      // Three requests went out; retry a failed session after a second.
-      next_request_ms_ = now + (session_open_ ? kRequestIntervalMs : 1000);
+      if (!session_open_[m]) {
+        session_retry_ms_[m] = now + 1000;
+        snprintf(lines_[kStatusLines + next_read_], sizeof(lines_[0]),
+                 "%-5s no session", item.name);
+        advance();
+      }
+      next_request_ms_ = now + kRequestGapMs;
       return;
     }
 
     read(next_read_);
-    next_read_ = (next_read_ + 1) % kReadCount;
-    if (next_read_ == 0) {
-      ++round_;
-    }
-    next_request_ms_ = now + kRequestIntervalMs;
+    advance();
+    next_request_ms_ = now + kRequestGapMs;
   }
 
   bool takeDirty() {
@@ -733,38 +755,60 @@ class DiagTest final {
   bool polling() const { return polling_; }
 
  private:
-  static constexpr uint32_t kRequestIntervalMs = 125;
-  static constexpr xa50_diag::Ecu kEcu = xa50_diag::ecu(0x7D2);
+  // No fixed pacing rule (user, 2026-11-08): one request in flight, then a
+  // short gap. Busy replies (7F xx 21) and timeouts show in the log.
+  static constexpr uint32_t kRequestGapMs = 20;
+  static constexpr Module kModules[] = {
+      {"HYB", xa50_diag::ecu(0x7D2), xa50_diag::Session::kExtended},
+      {"BRK", xa50_diag::ecu(0x7B0), xa50_diag::Session::kExtended},
+      {"TPMS", xa50_diag::gateway(0x2A),
+       xa50_diag::Session::kExtendedOptional},
+      {"BODY", xa50_diag::gateway(0x40), xa50_diag::Session::kTesterPresent},
+      {"MTR", xa50_diag::ecu(0x7C0), xa50_diag::Session::kExtended},
+  };
+  static constexpr size_t kModuleCount = sizeof(kModules) / sizeof(kModules[0]);
   static constexpr Read kReads[] = {
-      {0x1043, "brake"},  {0x1060, "accel"}, {0x1061, "shift"},
-      {0x1090, "steer"},  {0x106E, "A/C"},   {0x15EE, "12V"},
-      {0x1F9A, "HV"},
+      {1, false, 0x1004, "MC"},   {0, false, 0x1067, "MCtq"},
+      {0, false, 0x1069, "regF"}, {0, false, 0x106A, "regR"},
+      {1, false, 0x1022, "oilP"}, {2, true, 0x30, "tPres"},
+      {4, false, 0x1024, "rheo"}, {2, true, 0x16, "tTemp"},
+      {3, true, 0xAB, "lux"},
   };
   static constexpr size_t kReadCount = sizeof(kReads) / sizeof(kReads[0]);
 
+  void advance() {
+    next_read_ = (next_read_ + 1) % kReadCount;
+    if (next_read_ == 0) {
+      ++round_;
+    }
+  }
+
   void setStatus() {
     snprintf(lines_[0], sizeof(lines_[0]), "%s",
-             polling_ ? "POLLING 0x7D2, 1 DID / 125 ms"
-                      : "IDLE - press POLL for 0x7D2");
+             polling_ ? "POLLING 5 modules, 20 ms gap" : "IDLE - press POLL");
     dirty_ = true;
   }
 
   void read(size_t index) {
     const Read& item = kReads[index];
+    const xa50_diag::Ecu ecu = kModules[item.module].ecu;
     uint8_t data[64];
     size_t length = 0;
     const uint32_t started = runtime::milliseconds();
     const xa50_diag::Result result =
-        xa50_diag::readDid(kEcu, item.did, data, sizeof(data), &length);
+        item.local ? xa50_diag::readLocalId(ecu, static_cast<uint8_t>(item.id),
+                                            data, sizeof(data), &length)
+                   : xa50_diag::readDid(ecu, item.id, data, sizeof(data),
+                                        &length);
     const uint32_t elapsed = runtime::milliseconds() - started;
 
-    char decoded[24] = "";
+    char decoded[32] = "";
     if (result.ok()) {
-      decode(item.did, data, length, decoded, sizeof(decoded));
+      decode(item, data, length, decoded, sizeof(decoded));
     } else if (result.status == xa50_diag::Status::kNegative &&
                (result.code == 0x22 || result.code == 0x7E ||
                 result.code == 0x7F)) {
-      session_open_ = false;  // reopen before the next read
+      session_open_[item.module] = false;  // reopen before the next read
     }
 
     char hex[64] = "";
@@ -772,63 +816,84 @@ class DiagTest final {
     for (size_t i = 0; i < length && used < 58; ++i) {
       used += snprintf(hex + used, sizeof(hex) - used, "%02X ", data[i]);
     }
-    runtime::logPrintf("diag #%lu %04X %-5s %-9s %02X %3lums [%u] %s| %s\n",
-                       static_cast<unsigned long>(round_), item.did, item.name,
+    char request[8];
+    if (item.local) {
+      snprintf(request, sizeof(request), "21 %02X", item.id);
+    } else {
+      snprintf(request, sizeof(request), "22 %04X", item.id);
+    }
+    runtime::logPrintf("diag #%lu %-4s %s %-5s %-9s %02X %3lums [%u] %s| %s\n",
+                       static_cast<unsigned long>(round_),
+                       kModules[item.module].name, request, item.name,
                        xa50_diag::statusName(result.status), result.code,
                        static_cast<unsigned long>(elapsed),
                        static_cast<unsigned>(length), hex, decoded);
     char* line = lines_[kStatusLines + index];
     if (result.ok()) {
-      snprintf(line, sizeof(lines_[0]), "%-6s %s", item.name, decoded);
+      snprintf(line, sizeof(lines_[0]), "%-5s %s", item.name, decoded);
     } else {
-      snprintf(line, sizeof(lines_[0]), "%-6s %s %02X", item.name,
+      snprintf(line, sizeof(lines_[0]), "%-5s %s %02X", item.name,
                xa50_diag::statusName(result.status), result.code);
     }
   }
 
-  // Application-side decoding, from signals.csv.
-  static void decode(uint16_t did, const uint8_t* data, size_t length,
+  // Application-side decoding, from signals.csv. Older-module reads have no
+  // formula yet: their raw numbers are shown for calibration.
+  static void decode(const Read& item, const uint8_t* data, size_t length,
                      char* out, size_t size) {
     using xa50_diag::bits;
-    switch (did) {
-      case 0x1043:  // Stop Light Switch
-        snprintf(out, size, "%s", bits(data, length, 15, 15) ? "ON" : "OFF");
-        break;
-      case 0x1060:  // Accelerator Position
-        snprintf(out, size, "%.1f %%", bits(data, length, 0, 7) * 0.5);
-        break;
-      case 0x1061: {  // Shift Position
-        const uint32_t raw = bits(data, length, 0, 7);
-        static const char* const kNames[] = {"P", "?", "R", "?", "N",
-                                             "?", "D", "?", "B"};
-        snprintf(out, size, "%s (raw %lu)", raw <= 8 ? kNames[raw] : "?",
-                 static_cast<unsigned long>(raw));
-        break;
+    const auto torque = [&](int first) {
+      return bits(data, length, first, first + 15) * 0.125 - 4096;
+    };
+    if (item.local) {
+      switch (item.id) {
+        case 0x30:    // ID 1-5 Tire Inflation Pressure, raw
+        case 0x16: {  // ID 1-5 Temperature in Tire, raw
+          int used = 0;
+          for (size_t i = 0; i < 5 && i < length; ++i) {
+            used += snprintf(out + used, size - used, "%u ", data[i]);
+          }
+          return;
+        }
+        case 0xAB:  // Light Sensor Illuminance, bits 3..15, raw
+          snprintf(out, size, "%lu",
+                   static_cast<unsigned long>(bits(data, length, 3, 15)));
+          return;
       }
-      case 0x1090:  // Steering Angle
-        snprintf(out, size, "%.1f deg",
-                 bits(data, length, 0, 15) * 0.1 - 3276.8);
-        break;
-      case 0x106E:  // A/C Consumption Power
-        snprintf(out, size, "%.2f kW", bits(data, length, 0, 7) * 0.05);
-        break;
-      case 0x15EE:  // Auxiliary Battery Voltage
-        snprintf(out, size, "%.2f V",
-                 bits(data, length, 0, 15) * 0.001220703125);
-        break;
-      case 0x1F9A:  // Hybrid/EV Battery Voltage and Current
-        snprintf(out, size, "%.1f V %.1f A",
-                 bits(data, length, 16, 31) * 0.015625,
-                 xa50_diag::toSigned(bits(data, length, 32, 47), 16) * 0.1);
-        break;
-      default:
-        snprintf(out, size, "(raw only)");
-        break;
+    } else {
+      switch (item.id) {
+        case 0x1004:  // Master Cylinder Sensor 1
+          snprintf(out, size, "%.2f MPa",
+                   bits(data, length, 0, 7) * 0.098 - 1);
+          return;
+        case 0x1067:  // Master Cylinder Control Torque
+          snprintf(out, size, "%.0f Nm", torque(0));
+          return;
+        case 0x1069:  // front: request, execution
+        case 0x106A:  // rear: request, execution
+          snprintf(out, size, "req %.0f exe %.0f Nm", torque(0), torque(16));
+          return;
+        case 0x1024: {  // Rheostat value: raw * 50 / 127 %, 1 = Unset
+          const uint32_t raw = bits(data, length, 0, 7);
+          snprintf(out, size, "%.1f %% (raw %lu)", raw * 50 / 127.0,
+                   static_cast<unsigned long>(raw));
+          return;
+        }
+        case 0x1022:  // FR FL RR RL Target Oil Pressure, MPa
+          snprintf(out, size, "%.1f %.1f %.1f %.1f",
+                   bits(data, length, 0, 7) * 4 / 51.0,
+                   bits(data, length, 8, 15) * 4 / 51.0,
+                   bits(data, length, 16, 23) * 4 / 51.0,
+                   bits(data, length, 24, 31) * 4 / 51.0);
+          return;
+      }
     }
+    snprintf(out, size, "(raw only)");
   }
 
   bool polling_ = false;
-  bool session_open_ = false;
+  bool session_open_[kModuleCount] = {};
+  uint32_t session_retry_ms_[kModuleCount] = {};
   bool dirty_ = true;
   size_t next_read_ = 0;
   uint32_t round_ = 1;
@@ -836,6 +901,7 @@ class DiagTest final {
   char lines_[kLineCount][40] = {};
 };
 
+constexpr DiagTest::Module DiagTest::kModules[];
 constexpr DiagTest::Read DiagTest::kReads[];
 DiagTest diag_test;
 #endif
@@ -1526,7 +1592,7 @@ void drawDiagBackground() {
   display.setTextSize(2);
   display.setTextColor(TFT_WHITE, kDiagBackground);
   display.setTextDatum(textdatum_t::top_center);
-  display.drawString("DIAG 0x7D2  TX 22 / RX 21", display.width() / 2, 12);
+  display.drawString("DIAG candidates  TX 22 / RX 21", display.width() / 2, 12);
   display.setTextSize(1);
   drawBacklightSlider();
   drawPollButton();
@@ -1626,7 +1692,7 @@ void renderDiagTest() {
   display.setTextPadding(display.width() - 32);
   for (int i = 0; i < DiagTest::kLineCount; ++i) {
     display.setTextColor(i == 0 ? TFT_CYAN : TFT_WHITE, kDiagBackground);
-    display.drawString(diag_test.line(i), 16, 40 + i * 24);
+    display.drawString(diag_test.line(i), 16, 36 + i * 20);
   }
   display.setTextPadding(0);
   display.setTextSize(1);

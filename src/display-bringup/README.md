@@ -57,33 +57,36 @@ built.
 ## Diagnostic library test
 
 The default native build (`DIAG_DIAGNOSTIC=1` in `src/CMakeLists.txt`) runs
-the [`xa50_diag`](../../components/xa50_diag/README.md) library against
-Hybrid Control (`0x7D2`). The POLL/STOP button, or `r` on the serial
-console, starts or stops polling. The test opens the session when needed, then reads one DID
-every 125 ms in rotation, keeping the protocol's 100 ms minimum between
-requests to one ECU. It prints the raw bytes, shows the decoded value, and
-reopens the session after `7F 22 7F`.
+the [`xa50_diag`](../../components/xa50_diag/README.md) library against the
+dashboard's candidate signals (2026-11-08). Tire position (`21 36`: sensor IDs 1-4 report wheel codes 3 4 1 2, ID 5 empty) was read in an earlier pass and left out to fit the screen. The POLL/STOP button, or `r` on
+the serial console, starts or stops polling. Each module's session opens on
+its first read and reopens after `7F xx 22/7E/7F`. Requests go one at a time,
+20 ms apart; busy replies and timeouts show in the serial log. Each read prints
+its raw bytes. The screen shows decoded values where `signals.csv` gives a
+formula, and raw numbers for the older modules, whose formulas are still to
+establish.
 
-Every signal is verified in `signals.csv` and can be changed while parked:
-
-| DID | Bits | Signal | Change it by |
+| Module | Read | Signal | Change it by |
 | --- | --- | --- | --- |
-| `1043` | 15 | Stop Light Switch | brake pedal |
-| `1060` | 0..7 | Accelerator Position | accelerator in P |
-| `1061` | 0..7 | Shift Position | shifting with the brake held |
-| `1090` | 0..15 | Steering Angle | turning the wheel |
-| `106E` | 0..7 | A/C Consumption Power | A/C on/off |
-| `15EE` | 0..15 | Auxiliary Battery Voltage | READY vs IG-ON |
-| `1F9A` | 16..31, 32..47 | HV battery voltage and current (multi-frame reply) | A/C on/off |
+| Brake/EPB `0x7B0` | `22 1004` | Master Cylinder Sensor 1 (MPa) | brake pedal |
+| Hybrid `0x7D2` | `22 1067` | Master Cylinder Control Torque (Nm) | brake pedal |
+| Hybrid `0x7D2` | `22 1069` | Front regen request / execution (Nm) | braking while moving |
+| Hybrid `0x7D2` | `22 106A` | Rear regen request / execution (Nm) | braking while moving |
+| Brake/EPB `0x7B0` | `22 1022` | Target oil pressure FR FL RR RL (MPa) | brake pedal |
+| TPMS `0x750` + `0x2A` | `21 30` | Pressure, sensor ID 1-5 (raw) | compare with the cluster |
+| Combination Meter `0x7C0` | `22 1024` | Rheostat value (%) | the dimmer knob |
+| TPMS `0x750` + `0x2A` | `21 16` | Tire temperature, sensor ID 1-5 (raw) | driving |
+| Main Body `0x750` + `0x40` | `21 AB` | Light sensor illuminance (raw) | covering the windshield sensor |
 
-Verified on the bench (2026-11-07) against `tools/fake-ecu.py` on a CANable.
-The session opened in about 30 ms, and single-frame reads took 2-13 ms.
-`1F9A` took about 320 ms: a `78` reply, then a multi-frame reply after the
-fake ECU's 300 ms delay. Over 53 reads, the shortest gap between request starts
-was 120 ms. After the fake ECU dropped the session, one read got `7F` and
-the session was reopened. An earlier version also verified negative `31`
-(on `F190`, since removed as the UDS VIN DID) and a 1 s timeout with
-nothing answering.
+The earlier version of this test (Hybrid Control only, one DID per 125 ms)
+was verified on the bench against `tools/fake-ecu.py` on 2026-11-07:
+- session, single-frame and multi-frame reads;
+- `78` and negative replies;
+- session reopen and timeout;
+- a vehicle test.
+
+The fake ECU plays only `0x7D2`, so this version's gateway and `21 LL` reads
+can only be checked on the car.
 
 ## CAN diagnostic (bench only)
 

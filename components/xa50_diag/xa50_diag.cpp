@@ -36,16 +36,24 @@ bool ensureRunning() {
   }
 }
 
-bool sendFrame(uint16_t id, const uint8_t* bytes, size_t count) {
+// Bytes before the ISO-TP control byte: the address behind the gateway.
+size_t offset(Ecu ecu) { return ecu.behind_gateway ? 1 : 0; }
+
+// Sends one frame on the request ID: the address (if any), then bytes, then
+// 00 padding to 8 bytes.
+bool sendFrame(Ecu ecu, const uint8_t* bytes, size_t count) {
   twai_message_t frame = {};
-  frame.identifier = id;
+  frame.identifier = ecu.request_id;
   frame.data_length_code = 8;
-  memcpy(frame.data, bytes, count);  // rest stays 00 padding
+  const size_t start = offset(ecu);
+  frame.data[0] = ecu.address;  // overwritten by bytes without an address
+  memcpy(&frame.data[start], bytes, count);
   return twai_transmit(&frame, ticks(config_.reply_timeout_ms)) == ESP_OK;
 }
 
-// Waits for the next frame from the ECU; other IDs are ignored.
-bool receiveFrame(uint16_t id, uint32_t timeout_ms, twai_message_t* frame) {
+// Waits for the next frame from the ECU; other IDs, and frames for other
+// addresses behind the gateway, are ignored.
+bool receiveFrame(Ecu ecu, uint32_t timeout_ms, twai_message_t* frame) {
   const TickType_t deadline = xTaskGetTickCount() + ticks(timeout_ms);
   while (true) {
     const TickType_t now = xTaskGetTickCount();
@@ -55,27 +63,34 @@ bool receiveFrame(uint16_t id, uint32_t timeout_ms, twai_message_t* frame) {
     if (twai_receive(frame, deadline - now) != ESP_OK) {
       return false;
     }
-    if (frame->identifier == id && !frame->extd && !frame->rtr &&
-        frame->data_length_code >= 1) {
-      return true;
+    if (frame->identifier != ecu.response_id || frame->extd || frame->rtr ||
+        frame->data_length_code < offset(ecu) + 1) {
+      continue;
     }
+    if (ecu.behind_gateway && frame->data[0] != ecu.address) {
+      continue;
+    }
+    return true;
   }
 }
 
 // Receives one ISO-TP message into message_. Sends flow control after a
-// first frame.
+// first frame. Behind the gateway every frame carries one byte less.
 Status receiveMessage(Ecu ecu, uint32_t timeout_ms, size_t* length) {
+  const size_t at = offset(ecu);  // index of the ISO-TP control byte
+  const size_t single_max = 7 - at;
   twai_message_t frame = {};
-  if (!receiveFrame(ecu.response_id, timeout_ms, &frame)) {
+  if (!receiveFrame(ecu, timeout_ms, &frame)) {
     return Status::kTimeout;
   }
-  const uint8_t type = frame.data[0] >> 4;
+  const uint8_t type = frame.data[at] >> 4;
   if (type == 0) {  // single frame
-    const size_t size = frame.data[0] & 0x0F;
-    if (size == 0 || size > 7 || size + 1 > frame.data_length_code) {
+    const size_t size = frame.data[at] & 0x0F;
+    if (size == 0 || size > single_max ||
+        at + 1 + size > frame.data_length_code) {
       return Status::kBadReply;
     }
-    memcpy(message_, &frame.data[1], size);
+    memcpy(message_, &frame.data[at + 1], size);
     *length = size;
     return Status::kOk;
   }
@@ -83,31 +98,33 @@ Status receiveMessage(Ecu ecu, uint32_t timeout_ms, size_t* length) {
     return Status::kBadReply;
   }
 
-  const size_t size = ((frame.data[0] & 0x0F) << 8) | frame.data[1];
-  if (size < 8) {
+  const size_t size = ((frame.data[at] & 0x0F) << 8) | frame.data[at + 1];
+  const size_t first_chunk = 6 - at;
+  if (size <= single_max) {
     return Status::kBadReply;
   }
-  memcpy(message_, &frame.data[2], 6);
-  size_t received = 6;
+  memcpy(message_, &frame.data[at + 2], first_chunk);
+  size_t received = first_chunk;
 
   static const uint8_t kFlowControl[] = {0x30, 0x00, 0x00};
-  if (!sendFrame(ecu.request_id, kFlowControl, sizeof(kFlowControl))) {
+  if (!sendFrame(ecu, kFlowControl, sizeof(kFlowControl))) {
     return Status::kBusError;
   }
 
   uint8_t sequence = 1;
   while (received < size) {
-    if (!receiveFrame(ecu.response_id, config_.reply_timeout_ms, &frame)) {
+    if (!receiveFrame(ecu, config_.reply_timeout_ms, &frame)) {
       return Status::kTimeout;
     }
-    if (frame.data[0] != (0x20 | sequence)) {
+    if (frame.data[at] != (0x20 | sequence)) {
       return Status::kBadReply;
     }
-    const size_t chunk = size - received < 7 ? size - received : 7;
-    if (chunk + 1 > frame.data_length_code) {
+    const size_t room = single_max;  // bytes after the control byte
+    const size_t chunk = size - received < room ? size - received : room;
+    if (at + 1 + chunk > frame.data_length_code) {
       return Status::kBadReply;
     }
-    memcpy(&message_[received], &frame.data[1], chunk);
+    memcpy(&message_[received], &frame.data[at + 1], chunk);
     received += chunk;
     sequence = (sequence + 1) & 0x0F;
   }
@@ -116,9 +133,9 @@ Status receiveMessage(Ecu ecu, uint32_t timeout_ms, size_t* length) {
 }
 
 // Sends a single-frame request and waits for its reply: a positive reply
-// echoes the request after the service byte (7E 00, 50 03, 62 <DID>).
-// Replies to earlier requests and 7F <service> 78 (still working) are
-// skipped.
+// echoes the request after the service byte (7E 00, 50 03, 62 <DID>,
+// 61 <local ID>); some older modules answer 10 xx with a bare 50. Replies to
+// earlier requests and 7F <service> 78 (still working) are skipped.
 Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
   if (!started_) {
     return {Status::kBusError, 0};
@@ -135,7 +152,7 @@ Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
 
   uint8_t frame[8] = {static_cast<uint8_t>(count)};
   memcpy(&frame[1], bytes, count);
-  if (!sendFrame(ecu.request_id, frame, count + 1)) {
+  if (!sendFrame(ecu, frame, count + 1)) {
     return {Status::kBusError, 0};
   }
 
@@ -153,10 +170,13 @@ Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
       }
       return {Status::kNegative, message_[2]};
     }
-    if (*length >= count &&
-        message_[0] == static_cast<uint8_t>(service + 0x40) &&
-        memcmp(&message_[1], &bytes[1], count - 1) == 0) {
-      return {Status::kOk, 0};
+    if (message_[0] == static_cast<uint8_t>(service + 0x40)) {
+      if (*length >= count && memcmp(&message_[1], &bytes[1], count - 1) == 0) {
+        return {Status::kOk, 0};
+      }
+      if (service == 0x10 && *length == 1) {  // bare 50
+        return {Status::kOk, 0};
+      }
     }
     // A reply to an earlier request: keep waiting for ours.
   }
@@ -195,12 +215,15 @@ void end() {
   started_ = false;
 }
 
-Result openSession(Ecu ecu) {
+Result openSession(Ecu ecu, Session session) {
   size_t length = 0;
   static const uint8_t kTesterPresent[] = {0x3E, 0x00};
   Result result = request(ecu, kTesterPresent, sizeof(kTesterPresent), &length);
   if (result.status != Status::kOk && result.status != Status::kNegative) {
     return result;
+  }
+  if (session == Session::kTesterPresent) {
+    return {Status::kOk, 0};
   }
   static const uint8_t kDefaultSession[] = {0x10, 0x01};
   result = request(ecu, kDefaultSession, sizeof(kDefaultSession), &length);
@@ -208,7 +231,12 @@ Result openSession(Ecu ecu) {
     return result;
   }
   static const uint8_t kExtendedSession[] = {0x10, 0x03};
-  return request(ecu, kExtendedSession, sizeof(kExtendedSession), &length);
+  result = request(ecu, kExtendedSession, sizeof(kExtendedSession), &length);
+  if (session == Session::kExtendedOptional &&
+      result.status == Status::kNegative) {
+    return {Status::kOk, 0};
+  }
+  return result;
 }
 
 Result readDid(Ecu ecu, uint16_t did, uint8_t* data, size_t capacity,
@@ -225,6 +253,22 @@ Result readDid(Ecu ecu, uint16_t did, uint8_t* data, size_t capacity,
   }
   *length = size - 3;
   memcpy(data, &message_[3], *length);
+  return result;
+}
+
+Result readLocalId(Ecu ecu, uint8_t local_id, uint8_t* data, size_t capacity,
+                   size_t* length) {
+  const uint8_t read[] = {0x21, local_id};
+  size_t size = 0;
+  const Result result = request(ecu, read, sizeof(read), &size);
+  if (!result.ok()) {
+    return result;
+  }
+  if (size - 2 > capacity) {
+    return {Status::kBadReply, 0};
+  }
+  *length = size - 2;
+  memcpy(data, &message_[2], *length);
   return result;
 }
 
