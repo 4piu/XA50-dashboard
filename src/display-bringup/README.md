@@ -78,6 +78,15 @@ establish.
 | TPMS `0x750` + `0x2A` | `21 16` | Tire temperature, sensor ID 1-5 (raw) | driving |
 | Main Body `0x750` + `0x40` | `21 AB` | Light sensor illuminance (raw) | covering the windshield sensor |
 
+Tapping the title row, or `s` on the serial console, switches to the second
+set, the rest of the dashboard's signals: Engine `1F0C` speed, `1074` oil
+pressure, `101F` injection mode; Motor Generator `120D` MG1 and `120C` MG2
+(rpm and torque); Rear Motor Generator `1226`; Hybrid `1060` accelerator;
+Brake/EPB `100D` steering angle and `104C` brake pedal stroke. The pedal stroke
+rests at 0 mm. It shows the driver's input alone: `1004` and `1022` also rose
+with nobody on the pedal, as the car applied the brakes itself around engine
+start.
+
 The earlier version of this test (Hybrid Control only, one DID per 125 ms)
 was verified on the bench against `tools/fake-ecu.py` on 2026-11-07:
 - session, single-frame and multi-frame reads;

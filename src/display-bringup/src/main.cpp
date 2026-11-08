@@ -690,11 +690,15 @@ class DiagTest final {
     const esp_err_t result = xa50_diag::begin(config);
     runtime::logPrintf("diag: TWAI 500 kbit/s TX GPIO%d RX GPIO%d: %s\n",
                        board::kCanTx, board::kCanRx, esp_err_to_name(result));
-    for (size_t i = 0; i < kReadCount; ++i) {
-      snprintf(lines_[kStatusLines + i], sizeof(lines_[0]), "%-5s -",
-               kReads[i].name);
-    }
-    setStatus();
+    resetLines();
+  }
+
+  // Switches between the read sets; polling continues with the new set.
+  void nextSet() {
+    set_ = (set_ + 1) % kSetCount;
+    next_read_ = 0;
+    resetLines();
+    runtime::logPrintf("diag: set %s\n", kSets[set_].title);
   }
 
   void toggle() {
@@ -713,7 +717,7 @@ class DiagTest final {
       return;
     }
     dirty_ = true;
-    const Read& item = kReads[next_read_];
+    const Read& item = kSets[set_].reads[next_read_];
     const size_t m = item.module;
 
     if (!session_open_[m]) {
@@ -765,32 +769,63 @@ class DiagTest final {
        xa50_diag::Session::kExtendedOptional},
       {"BODY", xa50_diag::gateway(0x40), xa50_diag::Session::kTesterPresent},
       {"MTR", xa50_diag::ecu(0x7C0), xa50_diag::Session::kExtended},
+      {"ENG", xa50_diag::ecu(0x700), xa50_diag::Session::kExtended},
+      {"MG", xa50_diag::ecu(0x724), xa50_diag::Session::kExtended},
+      {"RMG", xa50_diag::ecu(0x705), xa50_diag::Session::kExtended},
   };
   static constexpr size_t kModuleCount = sizeof(kModules) / sizeof(kModules[0]);
-  static constexpr Read kReads[] = {
+  // Set 1: braking, tires, and the rheostat (candidates, 2026-11-08).
+  static constexpr Read kCandidateReads[] = {
       {1, false, 0x1004, "MC"},   {0, false, 0x1067, "MCtq"},
       {0, false, 0x1069, "regF"}, {0, false, 0x106A, "regR"},
-      {1, false, 0x1022, "oilP"}, {2, true, 0x30, "tPres"},
+      {1, false, 0x1022, "brkP"}, {2, true, 0x30, "tPres"},
       {4, false, 0x1024, "rheo"}, {2, true, 0x16, "tTemp"},
       {3, true, 0xAB, "lux"},
   };
-  static constexpr size_t kReadCount = sizeof(kReads) / sizeof(kReads[0]);
+  // Set 2: the rest of the dashboard's signals.
+  static constexpr Read kDashReads[] = {
+      {5, false, 0x1F0C, "rpm"},  {5, false, 0x1074, "oil"},
+      {5, false, 0x101F, "inj"},  {6, false, 0x120D, "MG1"},
+      {6, false, 0x120C, "MG2"},  {7, false, 0x1226, "rear"},
+      {0, false, 0x1060, "accel"}, {1, false, 0x100D, "steer"},
+      {1, false, 0x104C, "pedal"},
+  };
+  struct ReadSet {
+    const Read* reads;
+    size_t count;
+    const char* title;
+  };
+  static constexpr ReadSet kSets[] = {
+      {kCandidateReads, sizeof(kCandidateReads) / sizeof(Read), "brake/tires"},
+      {kDashReads, sizeof(kDashReads) / sizeof(Read), "dash"},
+  };
+  static constexpr size_t kSetCount = sizeof(kSets) / sizeof(kSets[0]);
+
+  size_t readCount() const { return kSets[set_].count; }
+
+  void resetLines() {
+    for (size_t i = 0; i < kLineCount - kStatusLines; ++i) {
+      snprintf(lines_[kStatusLines + i], sizeof(lines_[0]), "%-5s -",
+               i < readCount() ? kSets[set_].reads[i].name : "");
+    }
+    setStatus();
+  }
 
   void advance() {
-    next_read_ = (next_read_ + 1) % kReadCount;
+    next_read_ = (next_read_ + 1) % readCount();
     if (next_read_ == 0) {
       ++round_;
     }
   }
 
   void setStatus() {
-    snprintf(lines_[0], sizeof(lines_[0]), "%s",
-             polling_ ? "POLLING 5 modules, 20 ms gap" : "IDLE - press POLL");
+    snprintf(lines_[0], sizeof(lines_[0]), "%s %s - tap title",
+             polling_ ? "POLLING" : "IDLE", kSets[set_].title);
     dirty_ = true;
   }
 
   void read(size_t index) {
-    const Read& item = kReads[index];
+    const Read& item = kSets[set_].reads[index];
     const xa50_diag::Ecu ecu = kModules[item.module].ecu;
     uint8_t data[64];
     size_t length = 0;
@@ -879,6 +914,38 @@ class DiagTest final {
                    static_cast<unsigned long>(raw));
           return;
         }
+        case 0x1F0C:  // Engine Speed
+          snprintf(out, size, "%.0f rpm", bits(data, length, 0, 15) * 0.25);
+          return;
+        case 0x1074:  // Engine Oil Pressure
+          snprintf(out, size, "%.0f kPa",
+                   bits(data, length, 0, 15) * 0.078125);
+          return;
+        case 0x101F: {  // Injection Mode
+          const uint32_t raw = bits(data, length, 0, 7);
+          static const char* const kModes[] = {"Port", "Direct", "Either"};
+          snprintf(out, size, "%s (raw %lu)", raw <= 2 ? kModes[raw] : "?",
+                   static_cast<unsigned long>(raw));
+          return;
+        }
+        case 0x120D:  // Generator (MG1): revolution, torque
+        case 0x120C:  // Motor (MG2): revolution, torque
+        case 0x1226:  // Rear motor: revolution, torque
+          snprintf(out, size, "%ld rpm %.1f Nm",
+                   static_cast<long>(bits(data, length, 0, 15)) - 32768,
+                   torque(16));
+          return;
+        case 0x1060:  // Accelerator Position
+          snprintf(out, size, "%.1f %%", bits(data, length, 0, 7) * 0.5);
+          return;
+        case 0x100D:  // Steering Angle Value
+          snprintf(out, size, "%.1f deg",
+                   bits(data, length, 0, 15) * 0.1 - 3276.8);
+          return;
+        case 0x104C:  // Quantity of Brake Pedal Stroke
+          snprintf(out, size, "%lu mm",
+                   static_cast<unsigned long>(bits(data, length, 0, 7)));
+          return;
         case 0x1022:  // FR FL RR RL Target Oil Pressure, MPa
           snprintf(out, size, "%.1f %.1f %.1f %.1f",
                    bits(data, length, 0, 7) * 4 / 51.0,
@@ -895,6 +962,7 @@ class DiagTest final {
   bool session_open_[kModuleCount] = {};
   uint32_t session_retry_ms_[kModuleCount] = {};
   bool dirty_ = true;
+  size_t set_ = 0;
   size_t next_read_ = 0;
   uint32_t round_ = 1;
   uint32_t next_request_ms_ = 0;
@@ -902,7 +970,9 @@ class DiagTest final {
 };
 
 constexpr DiagTest::Module DiagTest::kModules[];
-constexpr DiagTest::Read DiagTest::kReads[];
+constexpr DiagTest::Read DiagTest::kCandidateReads[];
+constexpr DiagTest::Read DiagTest::kDashReads[];
+constexpr DiagTest::ReadSet DiagTest::kSets[];
 DiagTest diag_test;
 #endif
 
@@ -1659,6 +1729,10 @@ void handleDiagTouch(const lgfx::touch_point_t* points, uint8_t count,
     drawPollButton();
     return;
   }
+  if (old_count == 0 && point.y < 32) {  // the title row switches the set
+    diag_test.nextSet();
+    return;
+  }
   if (inside(point, kSliderX, kSliderY, kSliderWidth, kSliderHeight, 16)) {
     const int x = std::min(std::max(point.x - kSliderX, 0), kSliderWidth);
     const uint8_t duty = static_cast<uint8_t>(x * 255 / kSliderWidth);
@@ -1811,10 +1885,15 @@ void runFixtureIteration() {
       can_diagnostic.update(now);
       renderCanDiagnostic();
 #elif DIAG_DIAGNOSTIC
-      // 'r' on the serial console does the same as a tap.
-      if (getchar() == 'r') {
-        diag_test.toggle();
-        drawPollButton();
+      // Serial console: 'r' starts or stops polling, 's' switches the set.
+      switch (getchar()) {
+        case 'r':
+          diag_test.toggle();
+          drawPollButton();
+          break;
+        case 's':
+          diag_test.nextSet();
+          break;
       }
       diag_test.update(runtime::milliseconds());
       renderDiagTest();
