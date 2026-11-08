@@ -76,7 +76,7 @@ establish.
 | TPMS `0x750` + `0x2A` | `21 30` | Pressure, sensor ID 1-5 (raw) | compare with the cluster |
 | Combination Meter `0x7C0` | `22 1024` | Rheostat value (%) | the dimmer knob |
 | TPMS `0x750` + `0x2A` | `21 16` | Tire temperature, sensor ID 1-5 (raw) | driving |
-| Main Body `0x750` + `0x40` | `21 AB` | Light sensor illuminance (raw) | covering the windshield sensor |
+| Hybrid `0x7D2` | `22 15EC` | Output Driving Force (kN, bits 32..39) | accelerating, braking |
 
 Tapping the title row, or `s` on the serial console, switches to the second
 set, the rest of the dashboard's signals: Engine `1F0C` speed, `1074` oil

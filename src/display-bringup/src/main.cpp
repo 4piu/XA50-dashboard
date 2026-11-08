@@ -780,7 +780,7 @@ class DiagTest final {
       {0, false, 0x1069, "regF"}, {0, false, 0x106A, "regR"},
       {1, false, 0x1022, "brkP"}, {2, true, 0x30, "tPres"},
       {4, false, 0x1024, "rheo"}, {2, true, 0x16, "tTemp"},
-      {3, true, 0xAB, "lux"},
+      {0, false, 0x15EC, "force"},
   };
   // Set 2: the rest of the dashboard's signals.
   static constexpr Read kDashReads[] = {
@@ -945,6 +945,10 @@ class DiagTest final {
         case 0x104C:  // Quantity of Brake Pedal Stroke
           snprintf(out, size, "%lu mm",
                    static_cast<unsigned long>(bits(data, length, 0, 7)));
+          return;
+        case 0x15EC:  // Output Driving Force (Cruise Control section)
+          snprintf(out, size, "%.2f kN",
+                   bits(data, length, 32, 39) * 0.078125 - 10);
           return;
         case 0x1022:  // FR FL RR RL Target Oil Pressure, MPa
           snprintf(out, size, "%.1f %.1f %.1f %.1f",

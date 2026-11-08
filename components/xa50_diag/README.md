@@ -72,7 +72,9 @@ result = xa50_diag::readLocalId(tpms, 0x30, data, sizeof(data), &length);
 ## Bench test
 
 `src/display-bringup` builds with `DIAG_DIAGNOSTIC=1` by default. It reads
-the dashboard's candidate signals from Hybrid Control, Brake/EPB, Combination Meter, and two
-modules behind the gateway (tire pressure, main body), one request every
-20 ms (the POLL button, or `r` on the serial console, starts and stops it). On the bench, `tools/fake-ecu.py` plays the ECU through a CANable
+the dashboard's signals in two sets, from Engine, Hybrid Control, both motor
+generator ECUs, Brake/EPB, Combination Meter, and the tire pressure monitor
+behind the gateway, one request every 20 ms. The POLL button, or `r` on the
+serial console, starts and stops it; tapping the title, or `s`, switches the
+set. On the bench, `tools/fake-ecu.py` plays Hybrid Control through a CANable
 with slcan firmware. Its values are invented.
