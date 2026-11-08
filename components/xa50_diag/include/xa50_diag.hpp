@@ -45,7 +45,7 @@ enum class Status : uint8_t {
   kTimeout,      // no (complete) reply in time
   kNegative,     // 7F <service> <code>; see Result::code
   kBadReply,     // malformed ISO-TP, or data longer than the buffer
-  kBusError,     // transmit failed; the controller recovers on later calls
+  kBusError,     // controller cannot send; later calls recover it
 };
 
 struct Result {
@@ -59,6 +59,9 @@ struct Config {
   int rx_gpio;
   uint32_t reply_timeout_ms = 1000;     // per reply and per ISO-TP frame
   uint32_t pending_timeout_ms = 10000;  // after 7F xx 78 (still working)
+  // Bus errors lasting this long reinstall the TWAI driver (and again each
+  // interval while they continue).
+  uint32_t restart_after_ms = 1000;
 };
 
 // Installs and starts TWAI at 500 kbit/s in normal mode.
@@ -90,5 +93,8 @@ uint32_t bits(const uint8_t* data, size_t length, int first, int last);
 int32_t toSigned(uint32_t raw, int width);
 
 const char* statusName(Status status);
+
+// How many times lasting bus errors have reinstalled the TWAI driver.
+uint32_t driverRestarts();
 
 }  // namespace xa50_diag

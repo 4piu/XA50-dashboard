@@ -54,7 +54,13 @@ result = xa50_diag::readLocalId(tpms, 0x30, data, sizeof(data), &length);
   the current request. Each new request first clears unsent ones, so after
   reconnection replies match again within one request and values are fresh.
 - Results: `ok`, `timeout`, `negative` (with the code), `bad reply`, or
-  `bus error`. After bus-off the controller recovers on later calls.
+  `bus error`.
+- Recovery: bus errors lasting `restart_after_ms` (1 s), bus-off included,
+  reinstall the TWAI driver, which resets the controller and its error
+  counters; this repeats each second while they last (`driverRestarts()`
+  counts it). The driver's own bus-off recovery is not used: it waits for
+  both error counters to reach 0, and a receive error during recovery left
+  it stuck for good on the car after a CAN wire was unplugged and replugged.
 - `openSession` accepts a negative reply to `3E 00`, as the protocol allows.
 
 ## Left to the application

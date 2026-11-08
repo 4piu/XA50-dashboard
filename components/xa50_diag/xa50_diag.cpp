@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "driver/twai.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -11,13 +12,85 @@ namespace {
 
 constexpr size_t kMaxMessage = 4095;  // ISO-TP 12-bit length
 
+constexpr const char* kTag = "xa50_diag";
+
 Config config_;
-bool started_ = false;
+bool configured_ = false;  // begin() called, end() not
+bool started_ = false;     // driver installed and started
+bool in_trouble_ = false;  // consecutive bus errors since trouble_since_
+TickType_t trouble_since_ = 0;
+uint32_t driver_restarts_ = 0;
 uint8_t message_[kMaxMessage];
 
 TickType_t ticks(uint32_t ms) { return pdMS_TO_TICKS(ms); }
 
-// Restarts the controller after bus-off; returns true when it can transmit.
+esp_err_t installAndStart() {
+  twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(
+      static_cast<gpio_num_t>(config_.tx_gpio),
+      static_cast<gpio_num_t>(config_.rx_gpio), TWAI_MODE_NORMAL);
+  general.rx_queue_len = 32;  // a whole multi-frame burst at STmin 0
+  const twai_timing_config_t timing = TWAI_TIMING_CONFIG_500KBITS();
+  const twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+  esp_err_t result = twai_driver_install(&general, &timing, &filter);
+  if (result != ESP_OK) {
+    return result;
+  }
+  result = twai_start();
+  if (result != ESP_OK) {
+    twai_driver_uninstall();
+  }
+  return result;
+}
+
+// Last resort short of a reboot: uninstall and reinstall the driver, which
+// resets the controller, its error counters, and both queues. Allowed when
+// running, stopped, or bus-off.
+void restartDriver() {
+  twai_status_info_t status = {};
+  twai_get_status_info(&status);
+  ESP_LOGW(kTag,
+           "restarting TWAI: state %d TEC %lu REC %lu queued %lu "
+           "bus errors %lu",
+           static_cast<int>(status.state),
+           static_cast<unsigned long>(status.tx_error_counter),
+           static_cast<unsigned long>(status.rx_error_counter),
+           static_cast<unsigned long>(status.msgs_to_tx),
+           static_cast<unsigned long>(status.bus_error_count));
+  if (status.state == TWAI_STATE_RUNNING) {
+    twai_stop();
+  }
+  if (started_ && twai_driver_uninstall() != ESP_OK) {
+    ESP_LOGE(kTag, "cannot uninstall TWAI in state %d",
+             static_cast<int>(status.state));
+    return;
+  }
+  started_ = installAndStart() == ESP_OK;
+  ++driver_restarts_;
+  ESP_LOGW(kTag, "TWAI restart %s", started_ ? "ok" : "failed");
+}
+
+// Tracks consecutive bus errors; restarts the driver once they have lasted
+// restart_after_ms, and again every restart_after_ms while they continue.
+void noteBusError() {
+  const TickType_t now = xTaskGetTickCount();
+  if (!in_trouble_) {
+    in_trouble_ = true;
+    trouble_since_ = now;
+    return;
+  }
+  if (now - trouble_since_ >= ticks(config_.restart_after_ms)) {
+    restartDriver();
+    trouble_since_ = xTaskGetTickCount();
+  }
+}
+
+// Returns true when the controller can transmit. Bus-off is left to
+// noteBusError(), which reinstalls the driver after restart_after_ms. The
+// driver's own bus-off recovery is not used: it waits for both error
+// counters to reach 0, and a receive error during recovery (REC 8 after a
+// CAN wire was unplugged and replugged, 2026-11-08) leaves it in RECOVERING
+// for good, a state the driver cannot be uninstalled from. Reinstalling
+// resets the controller, counters included.
 bool ensureRunning() {
   twai_status_info_t status = {};
   if (twai_get_status_info(&status) != ESP_OK) {
@@ -26,12 +99,9 @@ bool ensureRunning() {
   switch (status.state) {
     case TWAI_STATE_RUNNING:
       return true;
-    case TWAI_STATE_BUS_OFF:
-      twai_initiate_recovery();
-      return false;
-    case TWAI_STATE_STOPPED:  // recovery finished
+    case TWAI_STATE_STOPPED:
       return twai_start() == ESP_OK;
-    default:
+    default:  // bus-off (or recovering, which this library never starts)
       return false;
   }
 }
@@ -136,7 +206,8 @@ Status receiveMessage(Ecu ecu, uint32_t timeout_ms, size_t* length) {
 // echoes the request after the service byte (7E 00, 50 03, 62 <DID>,
 // 61 <local ID>); some older modules answer 10 xx with a bare 50. Replies to
 // earlier requests and 7F <service> 78 (still working) are skipped.
-Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
+Result requestOnce(Ecu ecu, const uint8_t* bytes, size_t count,
+                   size_t* length) {
   if (!started_) {
     return {Status::kBusError, 0};
   }
@@ -182,31 +253,41 @@ Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
   }
 }
 
+// requestOnce, plus recovery: a driver that failed to start is installed
+// again (after a failed restart), and lasting bus errors restart it.
+Result request(Ecu ecu, const uint8_t* bytes, size_t count, size_t* length) {
+  if (!configured_) {
+    return {Status::kBusError, 0};
+  }
+  if (!started_) {
+    noteBusError();
+    if (!started_) {
+      return {Status::kBusError, 0};
+    }
+  }
+  const Result result = requestOnce(ecu, bytes, count, length);
+  if (result.status == Status::kBusError) {
+    noteBusError();
+  } else {
+    in_trouble_ = false;
+  }
+  return result;
+}
+
 }  // namespace
 
 esp_err_t begin(const Config& config) {
   end();
   config_ = config;
-  twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(
-      static_cast<gpio_num_t>(config.tx_gpio),
-      static_cast<gpio_num_t>(config.rx_gpio), TWAI_MODE_NORMAL);
-  general.rx_queue_len = 32;  // a whole multi-frame burst at STmin 0
-  const twai_timing_config_t timing = TWAI_TIMING_CONFIG_500KBITS();
-  const twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-  esp_err_t result = twai_driver_install(&general, &timing, &filter);
-  if (result != ESP_OK) {
-    return result;
-  }
-  result = twai_start();
-  if (result != ESP_OK) {
-    twai_driver_uninstall();
-    return result;
-  }
-  started_ = true;
-  return ESP_OK;
+  configured_ = true;
+  in_trouble_ = false;
+  const esp_err_t result = installAndStart();
+  started_ = result == ESP_OK;
+  return result;
 }
 
 void end() {
+  configured_ = false;
   if (!started_) {
     return;
   }
@@ -214,6 +295,8 @@ void end() {
   twai_driver_uninstall();
   started_ = false;
 }
+
+uint32_t driverRestarts() { return driver_restarts_; }
 
 Result openSession(Ecu ecu, Session session) {
   size_t length = 0;

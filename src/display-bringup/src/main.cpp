@@ -57,6 +57,8 @@
 #endif
 
 #if DIAG_DIAGNOSTIC
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "xa50_diag.hpp"
 #endif
 
@@ -658,6 +660,11 @@ CanDiagnostic can_diagnostic;
 #endif
 
 #if DIAG_DIAGNOSTIC
+// Survives esp_restart(): set before the last-resort reboot so polling
+// resumes on its own afterwards.
+RTC_NOINIT_ATTR uint32_t diag_resume_after_reboot;
+constexpr uint32_t kDiagResumeMagic = 0x5A1D0B05;
+
 // Tests the dashboard's candidate signals (2026-11-08): regen and friction
 // braking, tire pressure, and the car's light sensor, across four modules,
 // two of them behind the gateway with 21 LL reads. One request at a time,
@@ -691,6 +698,11 @@ class DiagTest final {
     runtime::logPrintf("diag: TWAI 500 kbit/s TX GPIO%d RX GPIO%d: %s\n",
                        board::kCanTx, board::kCanRx, esp_err_to_name(result));
     resetLines();
+    if (diag_resume_after_reboot == kDiagResumeMagic) {
+      diag_resume_after_reboot = 0;
+      runtime::logPrintf("diag: resuming after a bus-error reboot\n");
+      toggle();
+    }
   }
 
   // Switches between the read sets; polling continues with the new set.
@@ -730,9 +742,11 @@ class DiagTest final {
       const xa50_diag::Result result =
           xa50_diag::openSession(module.ecu, module.session);
       session_open_[m] = result.ok();
-      snprintf(lines_[1], sizeof(lines_[1]), "%s session %s %02X %lums",
+      watchBus(result, now);
+      snprintf(lines_[1], sizeof(lines_[1]), "%s session %s %02X %lums R%lu",
                module.name, xa50_diag::statusName(result.status), result.code,
-               static_cast<unsigned long>(runtime::milliseconds() - started));
+               static_cast<unsigned long>(runtime::milliseconds() - started),
+               static_cast<unsigned long>(xa50_diag::driverRestarts()));
       runtime::logPrintf("diag: %s\n", lines_[1]);
       if (!session_open_[m]) {
         session_retry_ms_[m] = now + 1000;
@@ -811,6 +825,30 @@ class DiagTest final {
     setStatus();
   }
 
+  // xa50_diag reinstalls the TWAI driver after 1 s of bus errors. If that
+  // still fails for 10 s (it should not), reboot and resume polling.
+  static constexpr uint32_t kRebootAfterMs = 10000;
+
+  void watchBus(const xa50_diag::Result& result, uint32_t now) {
+    if (result.status != xa50_diag::Status::kBusError) {
+      bus_error_since_ms_ = 0;
+      return;
+    }
+    if (bus_error_since_ms_ == 0) {
+      bus_error_since_ms_ = now | 1;  // 0 means "no bus error"
+      return;
+    }
+    if (now - bus_error_since_ms_ >= kRebootAfterMs) {
+      runtime::logPrintf("diag: bus errors for %lu ms (%lu driver restarts); "
+                         "rebooting\n",
+                         static_cast<unsigned long>(now - bus_error_since_ms_),
+                         static_cast<unsigned long>(
+                             xa50_diag::driverRestarts()));
+      diag_resume_after_reboot = kDiagResumeMagic;
+      esp_restart();
+    }
+  }
+
   void advance() {
     next_read_ = (next_read_ + 1) % readCount();
     if (next_read_ == 0) {
@@ -836,6 +874,7 @@ class DiagTest final {
                    : xa50_diag::readDid(ecu, item.id, data, sizeof(data),
                                         &length);
     const uint32_t elapsed = runtime::milliseconds() - started;
+    watchBus(result, runtime::milliseconds());
 
     char decoded[32] = "";
     if (result.ok()) {
@@ -963,6 +1002,7 @@ class DiagTest final {
   }
 
   bool polling_ = false;
+  uint32_t bus_error_since_ms_ = 0;
   bool session_open_[kModuleCount] = {};
   uint32_t session_retry_ms_[kModuleCount] = {};
   bool dirty_ = true;
