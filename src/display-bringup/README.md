@@ -101,7 +101,8 @@ can only be checked on the car.
 
 Set `CAN_DIAGNOSTIC=1` and `DIAG_DIAGNOSTIC=0` to build the raw link test
 instead. That build runs a 500 kbit/s CAN link test on TWAI with TX
-GPIO22 and RX GPIO21, both on connector CN1 next to 3V3 and GND, which power a
+GPIO21 and RX GPIO22 (the case wiring: GPIO21 to the transceiver's CTX/D,
+GPIO22 to CRX/R), both on connector CN1 next to 3V3 and GND, which power a
 3.3 V transceiver such as an SN65HVD230 (VP230). In this build the touch
 screen shows the CAN status instead of finger markers, and each tap (or `m`
 on the serial console) cycles through three modes:
@@ -141,7 +142,7 @@ verified fixture wiring is I2C1 SDA GPIO33, SCL GPIO32, reset GPIO25, address
 `0x5D`, at 400 kHz. No interrupt pin is configured, because this PCB revision
 ties the GT911 INT pin to ground instead of routing it to GPIO21. This forces
 register polling and keeps the driver off GPIO21, which is free and reserved
-for CAN RX.
+for CAN TX.
 
 The live controller identified itself as product `911`, firmware `0x1060`,
 configured for 320x480. With the LCD rotated to 480x320 landscape, LovyanGFX

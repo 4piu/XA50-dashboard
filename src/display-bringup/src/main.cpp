@@ -108,8 +108,10 @@ constexpr int kSpeaker = 26;
 #endif
 #if CAN_DIAGNOSTIC || DIAG_DIAGNOSTIC
 // Both on connector CN1 (GND, IO22, IO21, 3V3) with the transceiver supply.
-constexpr int kCanTx = 22;
-constexpr int kCanRx = 21;
+// Matches the case wiring (IO21 to CTX, IO22 to CRX); change only together
+// with the wiring.
+constexpr int kCanTx = 21;
+constexpr int kCanRx = 22;
 #endif
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
 constexpr uint32_t kSpiReadHz = 16000000;
@@ -1648,7 +1650,7 @@ void drawCanBackground() {
   display.setTextSize(2);
   display.setTextColor(TFT_WHITE, kCanBackground);
   display.setTextDatum(textdatum_t::top_center);
-  display.drawString("CAN 500k  TX 22 / RX 21", display.width() / 2, 12);
+  display.drawString("CAN 500k  TX 21 / RX 22", display.width() / 2, 12);
   display.setTextSize(1);
   display.setTextColor(TFT_LIGHTGREY, kCanBackground);
   display.setTextDatum(textdatum_t::bottom_center);
@@ -1706,7 +1708,7 @@ void drawDiagBackground() {
   display.setTextSize(2);
   display.setTextColor(TFT_WHITE, kDiagBackground);
   display.setTextDatum(textdatum_t::top_center);
-  display.drawString("DIAG candidates  TX 22 / RX 21", display.width() / 2, 12);
+  display.drawString("DIAG candidates  TX 21 / RX 22", display.width() / 2, 12);
   display.setTextSize(1);
   drawBacklightSlider();
   drawPollButton();

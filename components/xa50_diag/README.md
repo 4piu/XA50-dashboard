@@ -10,8 +10,8 @@ formulas belong to the application.
 #include "xa50_diag.hpp"
 
 xa50_diag::Config config = {};
-config.tx_gpio = 22;
-config.rx_gpio = 21;
+config.tx_gpio = 21;
+config.rx_gpio = 22;
 xa50_diag::begin(config);                        // TWAI 500 kbit/s, normal mode
 
 constexpr auto hybrid = xa50_diag::ecu(0x7D2);   // replies on 0x7DA
