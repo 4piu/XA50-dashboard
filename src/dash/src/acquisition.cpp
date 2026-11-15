@@ -34,6 +34,15 @@ constexpr uint32_t kReplyTimeoutMs = 250;
 // still last this long, restart the ESP32.
 constexpr uint32_t kRebootAfterMs = 10000;
 
+// The car counts as on while Hybrid Control answers: it is on whenever the
+// car is, and goes quiet with it. Other modules can stay awake after
+// car-off (the brake module answered for minutes on 2026-11-15); while the
+// car is off only Hybrid Control is asked, so they can sleep and the SD log
+// closes.
+constexpr uint16_t kPresenceRequestId = 0x7D2;
+constexpr uint32_t kCarOffAfterMs = 1500;
+constexpr uint32_t kPresenceProbeMs = 2000;  // while off: one request this often
+
 struct ModuleState {
   bool session_open = false;
   uint32_t next_allowed_ms = 0;
@@ -47,6 +56,9 @@ volatile bool log_cycles = false;
 volatile bool pause_requested = false;
 volatile bool is_paused = false;
 uint32_t bus_error_since_ms = 0;
+int presence_module = -1;      // index of Hybrid Control, -1: car always on
+uint32_t presence_seen_ms = 0;  // its last reply (any answer means awake)
+bool car_on = false;
 uint32_t window_start_ms = 0;
 uint32_t window_reads = 0;
 size_t next_slow = 0;
@@ -78,6 +90,10 @@ void backOff(size_t module, uint32_t now) {
   ModuleState& state = modules[module];
   uint32_t delay = kFirstBackoffMs << (state.failures < 3 ? state.failures : 3);
   if (delay > kMaxBackoffMs) delay = kMaxBackoffMs;
+  // Hybrid Control is the car-on probe: keep it quick to notice a start.
+  if (static_cast<int>(module) == presence_module && delay > kPresenceProbeMs) {
+    delay = kPresenceProbeMs;
+  }
   if (state.failures < 255) ++state.failures;
   state.session_open = false;
   state.next_allowed_ms = now + delay;
@@ -124,6 +140,7 @@ bool runRead(size_t read) {
       return true;
     }
     state.session_open = true;
+    if (static_cast<int>(item.module) == presence_module) presence_seen_ms = now | 1;
   }
 
   uint8_t data[64];
@@ -135,6 +152,10 @@ bool runRead(size_t read) {
   now = nowMs();
   watchBus(result, now);
   count(result.ok());
+  if (static_cast<int>(item.module) == presence_module &&
+      (result.ok() || result.status == xa50_diag::Status::kNegative)) {
+    presence_seen_ms = now | 1;
+  }
 
   switch (result.status) {
     case xa50_diag::Status::kOk:
@@ -187,12 +208,8 @@ void printHeader() {
 }
 
 // One cycle as a CSV line: D,<ms>,<cycle ms>,<values>, empty where a value
-// is not current. Returns the length; *live tells whether any fast signal
-// is current (the car is on). Slow values stay current for up to 15 s after
-// the car goes off, so they do not count: the SD file must close well before
-// the power cutoff.
-size_t formatCycle(uint32_t now, char* out, size_t size, bool* live) {
-  *live = false;
+// is not current. Returns the length.
+size_t formatCycle(uint32_t now, char* out, size_t size) {
   int used = std::snprintf(out, size, "D,%lu,%lu", static_cast<unsigned long>(now),
                            static_cast<unsigned long>(health.fast_cycle_ms));
   for (size_t s = 0; s < profile::kSignalCount && used < static_cast<int>(size); ++s) {
@@ -200,7 +217,6 @@ size_t formatCycle(uint32_t now, char* out, size_t size, bool* live) {
     const store::Sample sample = store::get(id);
     if (store::shown(sample, id, now) == store::Shown::kValid) {
       used += std::snprintf(out + used, size - used, ",%.4g", sample.value);
-      if (profile::kReads[kSignals[s].read].group == profile::Group::kFast) *live = true;
     } else {
       used += std::snprintf(out + used, size - used, ",");
     }
@@ -221,6 +237,12 @@ void task(void*) {
   printf("acq: TWAI 500 kbit/s TX GPIO%d RX GPIO%d: %s; profile %s, %u signals\n",
          config.tx_gpio, config.rx_gpio, esp_err_to_name(begun), profile::kSourceCommit,
          static_cast<unsigned>(profile::kSignalCount));
+  for (size_t m = 0; m < kModuleCount; ++m) {
+    if (kModules[m].ecu.request_id == kPresenceRequestId && !kModules[m].ecu.behind_gateway) {
+      presence_module = static_cast<int>(m);
+    }
+  }
+  if (presence_module < 0) printf("acq: no Hybrid Control in the profile; car taken as on\n");
   bool header_printed = false;
   uint32_t seconds = 0;
   bool logged_data = false;
@@ -238,19 +260,39 @@ void task(void*) {
     is_paused = false;
     const uint32_t cycle_start = nowMs();
     bool sent = false;
-    for (size_t r = 0; r < kReadCount; ++r) {
-      if (kReads[r].group == profile::Group::kFast) sent |= runRead(r);
-    }
-    // One slow read per cycle, in turn.
-    for (size_t tries = 0; tries < kReadCount; ++tries) {
-      next_slow = (next_slow + 1) % kReadCount;
-      if (kReads[next_slow].group == profile::Group::kSlow) {
-        sent |= runRead(next_slow);
-        break;
+    if (car_on) {
+      for (size_t r = 0; r < kReadCount; ++r) {
+        if (kReads[r].group == profile::Group::kFast) sent |= runRead(r);
+      }
+      // One slow read per cycle, in turn.
+      for (size_t tries = 0; tries < kReadCount; ++tries) {
+        next_slow = (next_slow + 1) % kReadCount;
+        if (kReads[next_slow].group == profile::Group::kSlow) {
+          sent |= runRead(next_slow);
+          break;
+        }
+      }
+    } else {
+      // Car off: only Hybrid Control's first read, under its back-off.
+      for (size_t r = 0; r < kReadCount; ++r) {
+        if (static_cast<int>(kReads[r].module) == presence_module) {
+          sent |= runRead(r);
+          break;
+        }
       }
     }
 
     const uint32_t now = nowMs();
+    const bool was_on = car_on;
+    car_on = presence_module < 0 ||
+             (presence_seen_ms != 0 && now - presence_seen_ms < kCarOffAfterMs);
+    if (car_on != was_on) {
+      printf("acq: car %s\n", car_on ? "on" : "off");
+      if (!car_on) {
+        // Other modules' sessions lapse while they are not asked.
+        for (ModuleState& state : modules) state.session_open = false;
+      }
+    }
     health.fast_cycle_ms = now - cycle_start;
     health.driver_restarts = xa50_diag::driverRestarts();
     if (now - window_start_ms >= 1000) {
@@ -263,7 +305,7 @@ void task(void*) {
         const int n = std::snprintf(
             line, sizeof(line),
             "S,%lu,reads_s=%lu,cycle_ms=%lu,ok=%lu,failed=%lu,timeouts=%lu,busy=%lu,"
-            "restarts=%lu,bus=%s,sd=%s,sd_dropped=%lu\n",
+            "restarts=%lu,bus=%s,car=%s,sd=%s,sd_dropped=%lu\n",
             static_cast<unsigned long>(now), static_cast<unsigned long>(health.reads_per_second),
             static_cast<unsigned long>(health.fast_cycle_ms),
             static_cast<unsigned long>(health.reads_ok),
@@ -271,7 +313,7 @@ void task(void*) {
             static_cast<unsigned long>(health.timeouts),
             static_cast<unsigned long>(health.busy_replies),
             static_cast<unsigned long>(health.driver_restarts), health.bus_ok ? "ok" : "error",
-            card == logger::Card::kOk ? "ok" : (card == logger::Card::kNone ? "none" : "error"),
+            car_on ? "on" : "off", card == logger::Card::kOk ? "ok" : (card == logger::Card::kNone ? "none" : "error"),
             static_cast<unsigned long>(logger::droppedLines()));
         if (n > 0 && n < static_cast<int>(sizeof(line))) {
           std::fwrite(line, 1, n, stdout);
@@ -281,17 +323,17 @@ void task(void*) {
     }
     store::putHealth(health);
 
-    // The SD log takes cycles with data (car on); the console takes every
-    // cycle while its log is on.
+    // The SD log takes cycles while the car is on, and is synced the moment
+    // it goes off (the power cutoff follows in seconds); the console takes
+    // every cycle while its log is on.
     static char line[1024];
-    bool live = false;
-    const size_t length = formatCycle(now, line, sizeof(line), &live);
-    if (live) {
+    const size_t length = formatCycle(now, line, sizeof(line));
+    if (car_on) {
       logger::write(line, length);
     } else if (logged_data) {
-      logger::syncSoon();  // the data just stopped
+      logger::syncSoon();
     }
-    logged_data = live;
+    logged_data = car_on;
     if (log_cycles) {
       if (!header_printed) printHeader();
       header_printed = true;
