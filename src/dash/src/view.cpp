@@ -105,6 +105,8 @@ Model build(uint32_t now) {
   m.abs[kRl] = on(profile::kAbsRlActive);
   m.abs[kRr] = on(profile::kAbsRrActive);
 
+  m.rheostat = fraction(number(profile::kRheostatPct, now), 100);
+
   // Tires: each sensor slot reports a pressure and a position code.
   constexpr SignalId kPressure[] = {profile::kTire1Pressure, profile::kTire2Pressure,
                                     profile::kTire3Pressure, profile::kTire4Pressure};

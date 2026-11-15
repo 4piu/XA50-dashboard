@@ -5,9 +5,9 @@
 
 #include "acquisition.hpp"
 #include "demo.hpp"
-#include "driver/ledc.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "lights.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "profile.generated.hpp"
@@ -19,49 +19,11 @@
 namespace {
 
 constexpr uint32_t kSpiWriteHz = 80000000;
-constexpr ledc_timer_t kBacklightTimer = LEDC_TIMER_2;
-constexpr ledc_channel_t kBacklightChannel = LEDC_CHANNEL_4;
-// Above hearing: at 5 kHz the 8002A amplifier picked the PWM up as a whine.
-constexpr uint32_t kBacklightPwmHz = 25000;
 constexpr uint32_t kFrameMs = 33;
 
 xa50_board::Display display(kSpiWriteHz, true, false);
 
 uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
-
-void initBacklight() {
-  ledc_timer_config_t timer = {};
-  timer.speed_mode = LEDC_HIGH_SPEED_MODE;
-  timer.duty_resolution = LEDC_TIMER_8_BIT;
-  timer.timer_num = kBacklightTimer;
-  timer.freq_hz = kBacklightPwmHz;
-  timer.clk_cfg = LEDC_AUTO_CLK;
-  ESP_ERROR_CHECK(ledc_timer_config(&timer));
-  ledc_channel_config_t channel = {};
-  channel.gpio_num = xa50_board::kLcdBacklight;
-  channel.speed_mode = LEDC_HIGH_SPEED_MODE;
-  channel.channel = kBacklightChannel;
-  channel.timer_sel = kBacklightTimer;
-  channel.duty = 255;
-  ESP_ERROR_CHECK(ledc_channel_config(&channel));
-}
-
-// The backlight follows the meter rheostat (user, 2026-11-08) with a gamma
-// curve and a floor, so the lowest knob setting is dim but readable. Without
-// a fresh rheostat value the last brightness stays.
-void updateBacklight(uint32_t now) {
-  static uint32_t last_duty = 255;
-  const store::Sample sample = store::get(profile::kRheostatPct);
-  if (store::shown(sample, profile::kRheostatPct, now) != store::Shown::kValid) return;
-  float level = sample.value / 100.0f;
-  level = level < 0 ? 0 : (level > 1 ? 1 : level);
-  const uint32_t duty = 12 + static_cast<uint32_t>(243 * level * level);
-  if (duty != last_duty) {
-    ledc_set_duty(LEDC_HIGH_SPEED_MODE, kBacklightChannel, duty);
-    ledc_update_duty(LEDC_HIGH_SPEED_MODE, kBacklightChannel);
-    last_duty = duty;
-  }
-}
 
 bool demo_on = false;
 size_t demo_index = 0;
@@ -88,7 +50,7 @@ void handleKey(int key) {
 }  // namespace
 
 extern "C" void app_main() {
-  initBacklight();
+  lights::begin();
   display.init();
   display.setRotation(xa50_board::kRotation);
   display.setColorDepth(16);
@@ -103,8 +65,9 @@ extern "C" void app_main() {
   while (true) {
     const uint32_t now = nowMs();
     if (demo_on) demo::apply(demo_index, now);
-    ui::render(view::build(now));
-    updateBacklight(now);
+    const view::Model model = view::build(now);
+    ui::render(model);
+    lights::update(now, model.rheostat, model.link, demo_on);
     handleKey(std::getchar());
 
     if (static_cast<int32_t>(now - next_stats_ms) >= 0) {

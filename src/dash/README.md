@@ -33,7 +33,8 @@ CMake cache keeps the old ones.
 | `src/view.cpp` | Store to view model: display values, bar fractions, validity, link state. Holds the scales. |
 | `src/ui.cpp` | Draws the view model; knows nothing of signals or the bus. |
 | `src/demo.cpp` | Made-up samples for the bench (the preview's scenarios and a sweep). |
-| `src/main.cpp` | Display, backlight, the frame loop, and console keys. |
+| `src/lights.cpp` | Backlight and the RGB status LED, dimmed with the rheostat. |
+| `src/main.cpp` | Display, the frame loop, and console keys. |
 
 Shared components live in the repository root `components/`: `xa50_diag`
 (sessions and reads), `xa50_board` (pins, panel, touch), and `lgfx` (LovyanGFX
@@ -100,7 +101,16 @@ pressures; steering along the bottom.
   Fonts are LovyanGFX's built-in FreeSansBold (1-bit; equal-width digits).
   Measured: under 1 ms of drawing per frame live (parked), 13.5 ms with every value
   moving (demo sweep), at about 30 frames/s; the read rate is unaffected.
-- The backlight follows the meter rheostat.
+- The backlight follows the meter rheostat on a perceptual curve: the knob
+  sets perceived lightness, converted to light output with CIE L*, so equal
+  knob steps look like equal brightness steps. 0 % is the dimmest readable
+  level (`kMinLightness`, L* 10, about 1.1 % light; to tune at night), never
+  off. PWM is 11-bit at 25 kHz; changes fade over about 250 ms. At boot the
+  screen starts dim and goes to full if no rheostat value comes in 3 s.
+- The RGB LED (through the case, later with a light rod) is a status light,
+  dimmed with the backlight: a green blink at boot, then off while all is
+  well; amber while no module answers, red while the controller cannot
+  send, blue in demo mode.
 
 ## Console
 

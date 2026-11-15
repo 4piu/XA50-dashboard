@@ -43,6 +43,7 @@ struct Model {
   bool abs[kWheelCount] = {};
   bool vsc[kWheelCount] = {};
   Number tire_psi[kWheelCount];
+  Number rheostat;  // meter dimmer knob, 0..1
 };
 
 Model build(uint32_t now_ms);
