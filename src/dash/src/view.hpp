@@ -63,11 +63,13 @@ constexpr float kRearFullNm = 121;          // published rating
 // Brake icon colours: friction above this pressure, regen above this torque.
 constexpr float kFrictionOnMpa = 0.3f;
 constexpr float kRegenOnNm = 5;
-// TPMS, fitted 2026-11-15 to a top-up of each tyre (gauge before/after, 5 kPa
-// steps) plus two cluster readings: kPa = 1.425 * raw - 5.5 (gauge
-// pressure), about +/-5 kPa. Position codes: 1 FL and 2 FR confirmed; 3 RL
-// and 4 RR likely (both rears reported at the same moment).
-constexpr float kTirePsiPerCount = 0.2067f;
-constexpr float kTirePsiOffset = -0.80f;
+// TPMS: psi = raw / 4 - 7 (1.72 kPa per count). Matches the car's own
+// cluster readings (whole psi, fraction dropped) at 9 of 10 points from
+// 156 to 184 raw, 2026-11-15, and a published formula (raw * 0.0172 - 0.4829
+// bar). A hand gauge read 5-20 kPa lower. Position codes: 1 FL and 2 FR
+// confirmed by topping up each tyre; 3 RL and 4 RR likely (both rears
+// reported at the same moment).
+constexpr float kTirePsiPerCount = 0.25f;
+constexpr float kTirePsiOffset = -7.0f;
 
 }  // namespace view

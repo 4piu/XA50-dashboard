@@ -97,11 +97,11 @@ pressures; steering along the bottom.
   shows `BUS ERROR`.
 - Scales are in `view.hpp`. Measured: RPM 6000 (red from 5700), pedal 58 mm,
   friction 10 MPa, steering +/-500 deg. Placeholders until the drive: regen
-  200 Nm, driving force 6 kN, MG1 100 Nm. Tire pressure: `kPa = 1.425 *
-  raw - 5.5` (`psi = 0.2067 * raw - 0.80`), fitted to a top-up of each tyre
-  with a gauge (5 kPa steps) and two cluster readings, about +/-5 kPa;
-  position codes 1 FL and 2 FR confirmed, 3 RL and 4 RR likely; raw 0 (no
-  sensor heard yet after startup) and 255 show `--`.
+  200 Nm, driving force 6 kN, MG1 100 Nm. Tire pressure: `psi = raw / 4 - 7`
+  (1.72 kPa per count), which matches the car's cluster at 9 of 10 readings
+  and a published formula; position codes 1 FL and 2 FR confirmed by
+  topping up each tyre, 3 RL and 4 RR likely; raw 0 (no sensor heard yet
+  after startup) and 255 show `--`.
 - VSC and ABS come from the brake module's per-wheel control status
   (`22 10 2D`, bits 40-47; TRC control, bit 29, is read too). They are
   unverified: they read 0 so far and are to be confirmed in a safe place.
