@@ -117,16 +117,19 @@ int px(const view::Number& n, int length) {
 }
 
 // A pedal bar at a screen edge: fill = what the car does, magenta tick and
-// triangle = the driver's pedal. The sprite holds the bar and the triangle.
+// triangle = the driver's pedal. The sprite holds the bar and the triangle,
+// plus room above the bar so a full pedal's triangle is not cut; at the
+// bottom the triangle runs off the screen with its line.
 class PedalBar {
  public:
   static constexpr int kBarW = 14, kTriW = 9, kW = kBarW + 1 + kTriW, kH = 236;
+  static constexpr int kHalfTri = 6, kTop = kHalfTri;
 
   void begin(bool left, int y) {
     left_ = left;
-    makeSprite(&sprite_, kW, kH);
+    makeSprite(&sprite_, kW, kTop + kH);
     x_ = left ? 0 : 480 - kW;
-    y_ = y;
+    y_ = y - kTop;
   }
 
   // lower/upper: stacked fills from the bottom; tick: -1 hides it.
@@ -137,18 +140,19 @@ class PedalBar {
     tick_ = tick;
     lower_color_ = lower_color;
     const int bar_x = left_ ? 0 : kW - kBarW;
+    const int bottom = kTop + kH;  // the bar's bottom edge in the sprite
     sprite_.fillScreen(kBackground);
-    sprite_.fillRect(bar_x, 0, kBarW, kH, kTrack);
-    if (lower > 0) sprite_.fillRect(bar_x, kH - lower, kBarW, lower, lower_color);
-    if (upper > 0) sprite_.fillRect(bar_x, kH - lower - upper, kBarW, upper, upper_color);
+    sprite_.fillRect(bar_x, kTop, kBarW, kH, kTrack);
+    if (lower > 0) sprite_.fillRect(bar_x, bottom - lower, kBarW, lower, lower_color);
+    if (upper > 0) sprite_.fillRect(bar_x, bottom - lower - upper, kBarW, upper, upper_color);
     if (tick > 0) {
-      const int ty = kH - tick;
+      // The line covers rows ty-1 and ty; the triangle's apex sits on it.
+      const int ty = bottom - tick;
       sprite_.fillRect(bar_x, ty - 1, kBarW, 2, kMagenta);
-      const int cy = ty < 6 ? 6 : (ty > kH - 6 ? kH - 6 : ty);
       if (left_) {
-        sprite_.fillTriangle(kBarW + 1, cy, kW - 1, cy - 6, kW - 1, cy + 6, kMagenta);
+        sprite_.fillTriangle(kBarW + 1, ty, kW - 1, ty - kHalfTri, kW - 1, ty + kHalfTri, kMagenta);
       } else {
-        sprite_.fillTriangle(kTriW - 1, cy, 0, cy - 6, 0, cy + 6, kMagenta);
+        sprite_.fillTriangle(kTriW - 1, ty, 0, ty - kHalfTri, 0, ty + kHalfTri, kMagenta);
       }
     }
     sprite_.pushSprite(display, x_, y_);
