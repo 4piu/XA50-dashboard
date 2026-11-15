@@ -256,6 +256,7 @@ void task(void*) {
   }
   bool header_printed = false;
   uint32_t next_probe_ms = 0;
+  bool ready_readable = false;
   uint32_t seconds = 0;
   bool logged_data = false;
   window_start_ms = nowMs();
@@ -301,10 +302,17 @@ void task(void*) {
     const uint32_t now = nowMs();
     const bool was_on = car_on;
     const bool answering = presence_seen_ms != 0 && now - presence_seen_ms < kCarOffAfterMs;
+    // Once the READY flag has been read, only a fresh READY = 1 counts as on:
+    // after READY off Hybrid Control still answers for a while, but not
+    // always with the flag (seen 2026-11-15: a stale flag and a reply turned
+    // the car back on for one cycle). Answering alone counts only if the flag
+    // was never readable.
     const store::Sample ready = store::get(profile::kHybridReady);
-    const bool ready_off = ready.quality == store::Quality::kValid &&
-                           now - ready.time_ms < kCarOffAfterMs && ready.value < 1;
-    car_on = presence_module < 0 || (answering && !ready_off);
+    const bool ready_fresh = ready.quality == store::Quality::kValid &&
+                             now - ready.time_ms < kCarOffAfterMs;
+    if (ready_fresh) ready_readable = true;
+    car_on = presence_module < 0 ||
+             (answering && (ready_readable ? ready_fresh && ready.value >= 1 : true));
     if (car_on != was_on) {
       printf("acq: car %s\n", car_on ? "on" : "off");
       if (!car_on) {
