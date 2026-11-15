@@ -85,12 +85,18 @@ dash applies its own pressure formula and position mapping (see Screen).
 ## Screen
 
 The preview's layout: RPM bar along the top; oil pressure, engine RPM, and
-injection mode; MG1, MG2, and MGR (rear motor) rows (RPM, centre-zero torque
-bar, torque); pedal bars at the edges (fill = what the car does: regen green and
+injection mode; MG1, MG2, and MGR (rear motor) rows (RPM, a split bar,
+torque); pedal bars at the edges (fill = what the car does: regen green and
 friction white for the brake, driving force blue for the accelerator; magenta
 tick = the driver's pedal); wheels with friction pressure and VSC/ABS; tire
 pressures; steering along the bottom.
 
+- Motor bars: the left half is |RPM| and grows left from the centre towards
+  the RPM number, the right half is |torque| and grows right towards the
+  torque number; the numbers carry the signs. Both halves take the colour of
+  the power direction (torque x speed): green generating (regen braking for
+  MG2/MGR, engine-driven charging for MG1), blue consuming battery power,
+  grey under 0.5 kW. RPM full scale is a placeholder (15,000) until the drive.
 - A value that is not current (never read, stale, or an error) shows `--` and
   its bar empties; the last value is never shown as current. With no current
   fast signal the RPM shows `NO DATA`; while the controller cannot send it

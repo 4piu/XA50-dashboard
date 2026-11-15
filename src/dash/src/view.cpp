@@ -80,10 +80,19 @@ Model build(uint32_t now) {
   steering.value = -steering.value;
   m.steering = fraction(steering, kSteeringFullDeg, true);
 
-  m.motors[0] = {number(profile::kMg1Rpm, now), number(profile::kMg1Nm, now), kMg1FullNm};
-  m.motors[1] = {number(profile::kMg2Rpm, now), number(profile::kMg2Nm, now), kMg2FullNm};
+  m.motors[0] = {number(profile::kMg1Rpm, now), number(profile::kMg1Nm, now), kMg1FullNm,
+                 kMotorFullRpm};
+  m.motors[1] = {number(profile::kMg2Rpm, now), number(profile::kMg2Nm, now), kMg2FullNm,
+                 kMotorFullRpm};
   m.motors[2] = {number(profile::kRearMotorRpm, now), number(profile::kRearMotorNm, now),
-                 kRearFullNm};
+                 kRearFullNm, kMotorFullRpm};
+  // Power = torque x angular speed. Same signs: the motor drives (takes
+  // battery power); opposite signs: it generates.
+  for (Motor& motor : m.motors) {
+    if (!motor.rpm.valid || !motor.nm.valid) continue;
+    const float kw = motor.nm.value * motor.rpm.value * (2 * 3.14159265f / 60) / 1000;
+    if (std::fabs(kw) >= kFlowMinKw) motor.flow = kw > 0 ? Flow::kConsuming : Flow::kGenerating;
+  }
 
   m.wheel_friction[kFl] = fraction(number(profile::kWheelFlMpa, now), kFrictionFullMpa);
   m.wheel_friction[kFr] = fraction(number(profile::kWheelFrMpa, now), kFrictionFullMpa);

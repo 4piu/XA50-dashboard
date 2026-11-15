@@ -20,10 +20,16 @@ enum class Link : uint8_t {
 
 enum Wheel : uint8_t { kFl, kFr, kRl, kRr, kWheelCount };
 
+// Power direction of a motor-generator: from the battery (motoring) or to
+// it (generating: regen braking for MG2/MGR, engine-driven for MG1).
+enum class Flow : uint8_t { kNone, kConsuming, kGenerating };
+
 struct Motor {
   Number rpm;
   Number nm;
-  float full_nm;  // bar end
+  float full_nm;   // torque half's end
+  float full_rpm;  // RPM half's end
+  Flow flow = Flow::kNone;  // kNone below kFlowMinKw or without both values
 };
 
 struct Model {
@@ -60,6 +66,9 @@ constexpr float kSteeringFullDeg = 500;     // lock to lock +/-500 deg
 constexpr float kMg1FullNm = 100;           // placeholder
 constexpr float kMg2FullNm = 202;           // published rating
 constexpr float kRearFullNm = 121;          // published rating
+constexpr float kMotorFullRpm = 15000;      // placeholder, all three
+// Below this power a motor counts as neither consuming nor generating.
+constexpr float kFlowMinKw = 0.5f;
 // Brake icon colours: friction above this pressure, regen above this torque.
 constexpr float kFrictionOnMpa = 0.3f;
 constexpr float kRegenOnNm = 5;

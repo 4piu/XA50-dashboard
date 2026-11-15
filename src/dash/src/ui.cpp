@@ -195,6 +195,42 @@ class CenterBar {
   int fill_ = 1 << 20;
 };
 
+// A motor row's bar: RPM grows left from the centre (towards the RPM
+// number), torque grows right (towards the torque number), both as absolute
+// values; the colour is the power direction, for both halves.
+class SplitBar {
+ public:
+  void begin(int x, int y, int w, int h, int track_y, int track_h) {
+    makeSprite(&sprite_, w, h);
+    x_ = x;
+    y_ = y;
+    track_y_ = track_y;
+    track_h_ = track_h;
+  }
+
+  void show(int left, int right, uint16_t color) {
+    if (left == left_ && right == right_ && color == color_) return;
+    left_ = left;
+    right_ = right;
+    color_ = color;
+    const int w = sprite_.width(), half = w / 2;
+    sprite_.fillScreen(kBackground);
+    sprite_.fillRect(0, track_y_, w, track_h_, kTrack);
+    if (left > 0) sprite_.fillRect(half - 1 - left, track_y_, left, track_h_, color);
+    if (right > 0) sprite_.fillRect(half + 1, track_y_, right, track_h_, color);
+    sprite_.fillRect(half - 1, 0, 2, sprite_.height(), kDim);
+    sprite_.pushSprite(display, x_, y_);
+  }
+
+  int halfLength() const { return sprite_.width() / 2 - 1; }
+
+ private:
+  lgfx::LGFX_Sprite sprite_;
+  int x_ = 0, y_ = 0, track_y_ = 0, track_h_ = 0;
+  int left_ = -1, right_ = -1;
+  uint16_t color_ = 0;
+};
+
 class RpmBar {
  public:
   void begin() {
@@ -312,7 +348,7 @@ void drawLabel(int y, const char* text, bool on, uint16_t on_bg, uint16_t on_fg)
 RpmBar rpm_bar;
 TextBox rpm_text, oil_text, inj_text;
 TextBox motor_rpm[3], motor_nm[3];
-CenterBar motor_bar[3];
+SplitBar motor_bar[3];
 CenterBar steering_bar;
 PedalBar brake_bar, accel_bar;
 TextBox tire_text[view::kWheelCount];
@@ -426,9 +462,18 @@ void render(const view::Model& m) {
     } else {
       motor_nm[i].show("--", kDim);
     }
-    float f = motor.nm.value / motor.full_nm;
-    f = f > 1 ? 1 : (f < -1 ? -1 : f);
-    motor_bar[i].show(motor.nm.valid ? static_cast<int>(std::lround(f * 102)) : 0, kBlue, kGreen);
+    // Halves: |RPM| left, |torque| right; colour: green generating, blue
+    // consuming, grey with no power flowing either way.
+    const int half = motor_bar[i].halfLength();
+    const auto length = [half](const view::Number& n, float full) {
+      if (!n.valid) return 0;
+      const float f = std::fabs(n.value) / full;
+      return static_cast<int>(std::lround((f > 1 ? 1 : f) * half));
+    };
+    const uint16_t color = motor.flow == view::Flow::kGenerating   ? kGreen
+                           : motor.flow == view::Flow::kConsuming ? kBlue
+                                                                  : kGrey;
+    motor_bar[i].show(length(motor.rpm, motor.full_rpm), length(motor.nm, motor.full_nm), color);
   }
 
   // Pedal bars and steering.
