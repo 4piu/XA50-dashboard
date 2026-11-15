@@ -23,6 +23,9 @@ bool write(const char* line, size_t length);
 // The data has stopped (car going off; the cutoff may follow in seconds):
 // sync the open file now rather than at the next interval.
 void syncSoon();
+// Prints every log file with its size and last line on the console (for
+// checks without taking the card out).
+void requestListing();
 Card card();
 uint32_t droppedLines();
 

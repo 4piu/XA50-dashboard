@@ -40,6 +40,7 @@ StreamBufferHandle_t buffer = nullptr;
 volatile Card card_state = Card::kNone;
 std::atomic<uint32_t> dropped{0};
 std::atomic<bool> sync_requested{false};
+std::atomic<bool> listing_requested{false};
 sdmmc_card_t* card_handle = nullptr;
 bool bus_ready = false;
 
@@ -177,6 +178,44 @@ void closePart() {
   part = (part + 1) % 100;
 }
 
+void printListing() {
+  if (file) fflush(file);
+  DIR* dir = opendir(kDir);
+  if (!dir) {
+    printf("log: no logs folder\n");
+    return;
+  }
+  printf("log: files in %s (name, bytes, last line)\n", kDir);
+  int count = 0;
+  while (dirent* entry = readdir(dir)) {
+    unsigned s = 0, p = 0;
+    if (!parseName(entry->d_name, &s, &p)) continue;
+    char path[48];
+    std::snprintf(path, sizeof(path), "%s/%.12s", kDir, entry->d_name);
+    struct stat info = {};
+    stat(path, &info);
+    char tail[160] = "";
+    if (FILE* f = std::fopen(path, "r")) {
+      const long size = static_cast<long>(info.st_size);
+      std::fseek(f, size > 159 ? size - 159 : 0, SEEK_SET);
+      const size_t got = std::fread(tail, 1, sizeof(tail) - 1, f);
+      tail[got] = 0;
+      std::fclose(f);
+    }
+    // The last complete line, and whether the file ends mid-line.
+    size_t len = std::strlen(tail);
+    const bool complete = len > 0 && tail[len - 1] == '\n';
+    if (complete) tail[--len] = 0;
+    const char* last = std::strrchr(tail, '\n');
+    last = last ? last + 1 : tail;
+    printf("log:   %.12s %8ld  %s%.60s\n", entry->d_name, static_cast<long>(info.st_size),
+           complete ? "" : "(partial) ", last);
+    ++count;
+  }
+  closedir(dir);
+  printf("log: %d files\n", count);
+}
+
 bool append(const char* data, size_t length) {
   if (length == 0) return true;
   if (std::fwrite(data, 1, length, file) != length) return false;
@@ -212,6 +251,8 @@ void task(void*) {
       }
       if (card_state != Card::kOk) continue;  // lines are discarded without a card
     }
+
+    if (listing_requested.exchange(false)) printListing();
 
     if (got > 0) {
       last_data_ms = now;
@@ -281,6 +322,7 @@ bool write(const char* line, size_t length) {
 }
 
 void syncSoon() { sync_requested = true; }
+void requestListing() { listing_requested = true; }
 
 Card card() { return card_state; }
 uint32_t droppedLines() { return dropped; }

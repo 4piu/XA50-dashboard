@@ -123,7 +123,8 @@ pressures; steering along the bottom.
 ## Console
 
 115200 baud. Keys: `d` demo on/off (acquisition pauses; the store is cleared
-both ways), `n` next demo scenario, `l` CSV log. Every 5 s it prints the
+both ways), `n` next demo scenario, `l` CSV log, `f` list the SD log files
+with their size and last line (a synced car-off ends with `E,<ms>,car off`). Every 5 s it prints the
 acquisition and drawing health:
 
 ```text

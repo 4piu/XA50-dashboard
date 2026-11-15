@@ -40,6 +40,9 @@ void handleKey(int key) {
       store::clear();
       std::printf("dash: demo %s\n", demo_on ? demo::name(demo_index) : "off");
       break;
+    case 'f':
+      logger::requestListing();
+      break;
     case 'n':
       if (!demo_on) break;
       demo_index = (demo_index + 1) % demo::count();
@@ -61,7 +64,7 @@ extern "C" void app_main() {
 
   logger::start();
   acquisition::start({xa50_board::kCanTx, xa50_board::kCanRx, false});
-  std::printf("dash: console keys: l = CSV log, d = demo on/off, n = next demo\n");
+  std::printf("dash: console keys: l = CSV log, d = demo on/off, n = next demo, f = SD files\n");
 
   uint32_t next_stats_ms = nowMs() + 5000;
   while (true) {
