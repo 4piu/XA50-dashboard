@@ -37,10 +37,10 @@ struct Model {
   Number brake_pedal;     // the driver's pedal (tick)
   Number accel_force;
   Number accel_pedal;
-  Number steering;
+  Number steering;  // -1 full left .. 1 full right
   Motor motors[3];  // MG1, MG2, rear
   Number wheel_friction[kWheelCount];  // 0..1 of full scale
-  bool abs[kWheelCount] = {};  // no signal chosen yet: always off
+  bool abs[kWheelCount] = {};
   bool vsc[kWheelCount] = {};
   Number tire_psi[kWheelCount];
 };

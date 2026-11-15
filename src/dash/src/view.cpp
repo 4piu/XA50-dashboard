@@ -74,7 +74,11 @@ Model build(uint32_t now) {
   m.brake_pedal = fraction(number(profile::kBrakePedalMm, now), kBrakePedalFullMm);
   m.accel_force = fraction(number(profile::kDrivingForceKn, now), kDrivingForceFullKn);
   m.accel_pedal = fraction(number(profile::kAcceleratorPct, now), 100);
-  m.steering = fraction(number(profile::kSteeringDeg, now), kSteeringFullDeg, true);
+  // The steering angle is positive to the left (user, 2026-11-15); the bar
+  // fills right for a right turn.
+  Number steering = number(profile::kSteeringDeg, now);
+  steering.value = -steering.value;
+  m.steering = fraction(steering, kSteeringFullDeg, true);
 
   m.motors[0] = {number(profile::kMg1Rpm, now), number(profile::kMg1Nm, now), kMg1FullNm};
   m.motors[1] = {number(profile::kMg2Rpm, now), number(profile::kMg2Nm, now), kMg2FullNm};
@@ -85,6 +89,21 @@ Model build(uint32_t now) {
   m.wheel_friction[kFr] = fraction(number(profile::kWheelFrMpa, now), kFrictionFullMpa);
   m.wheel_friction[kRl] = fraction(number(profile::kWheelRlMpa, now), kFrictionFullMpa);
   m.wheel_friction[kRr] = fraction(number(profile::kWheelRrMpa, now), kFrictionFullMpa);
+
+  // Per-wheel VSC and ABS control (unverified: confirm in a safe place).
+  // A flag that is not current reads as off.
+  const auto on = [&](SignalId id) {
+    const Number flag = number(id, now);
+    return flag.valid && flag.value >= 1;
+  };
+  m.vsc[kFl] = on(profile::kVscFlActive);
+  m.vsc[kFr] = on(profile::kVscFrActive);
+  m.vsc[kRl] = on(profile::kVscRlActive);
+  m.vsc[kRr] = on(profile::kVscRrActive);
+  m.abs[kFl] = on(profile::kAbsFlActive);
+  m.abs[kFr] = on(profile::kAbsFrActive);
+  m.abs[kRl] = on(profile::kAbsRlActive);
+  m.abs[kRr] = on(profile::kAbsRrActive);
 
   // Tires: each sensor slot reports a pressure and a position code.
   constexpr SignalId kPressure[] = {profile::kTire1Pressure, profile::kTire2Pressure,

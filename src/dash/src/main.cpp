@@ -66,12 +66,6 @@ void updateBacklight(uint32_t now) {
 bool demo_on = false;
 size_t demo_index = 0;
 
-void showDemoStatus() {
-  char text[40];
-  std::snprintf(text, sizeof(text), "DEMO  %s", demo::name(demo_index));
-  ui::setStatus(demo_on ? text : "", 0);
-}
-
 void handleKey(int key) {
   switch (key) {
     case 'l':
@@ -81,13 +75,11 @@ void handleKey(int key) {
       demo_on = !demo_on;
       acquisition::setPaused(demo_on);
       store::clear();
-      showDemoStatus();
       std::printf("dash: demo %s\n", demo_on ? demo::name(demo_index) : "off");
       break;
     case 'n':
       if (!demo_on) break;
       demo_index = (demo_index + 1) % demo::count();
-      showDemoStatus();
       std::printf("dash: demo %s\n", demo::name(demo_index));
       break;
   }

@@ -18,8 +18,9 @@ constexpr uint16_t kTrack = rgb(0x1C2026);
 constexpr uint16_t kWhite = rgb(0xE8EAED);
 constexpr uint16_t kGrey = rgb(0x8A9099);
 constexpr uint16_t kDim = rgb(0x6B717A);
-constexpr uint16_t kGreen = rgb(0x3DDC84);
-constexpr uint16_t kBlue = rgb(0x33C3F0);
+// Darker than the white friction and text so the fills read apart (user).
+constexpr uint16_t kGreen = rgb(0x1E9E55);
+constexpr uint16_t kBlue = rgb(0x1F7FC4);
 constexpr uint16_t kMagenta = rgb(0xFF3DD8);
 constexpr uint16_t kRed = rgb(0xE5484D);
 constexpr uint16_t kRedZone = rgb(0x622E34);  // red at 35 % over the track
@@ -281,7 +282,7 @@ void drawLabel(int y, const char* text, bool on, uint16_t on_bg, uint16_t on_fg)
 
 // Widgets.
 RpmBar rpm_bar;
-TextBox rpm_text, oil_text, inj_text, status_text;
+TextBox rpm_text, oil_text, inj_text;
 TextBox motor_rpm[3], motor_nm[3];
 CenterBar motor_bar[3];
 CenterBar steering_bar;
@@ -304,13 +305,13 @@ void drawStatic() {
   display->setTextColor(kGrey);
   display->setTextDatum(textdatum_t::bottom_left);
   display->drawString("kPa", 108, 60);
-  display->setFont(&fonts::Font0);
+  display->setFont(&fonts::FreeSansBold9pt7b);
   display->setTextColor(kDim);
   display->setTextDatum(textdatum_t::top_right);
-  display->drawString("RPM", 174, 82);
+  display->drawString("RPM", 174, 73);
   display->setTextDatum(textdatum_t::top_left);
-  display->drawString("Nm", 400, 82);
-  static const char* const kMotorLabels[] = {"MG1", "MG2", "REAR"};
+  display->drawString("Nm", 400, 73);
+  static const char* const kMotorLabels[] = {"MG1", "MG2", "MGR"};
   display->setFont(&fonts::FreeSansBold9pt7b);
   display->setTextColor(kGrey);
   display->setTextDatum(textdatum_t::middle_left);
@@ -327,7 +328,6 @@ bool begin(lgfx::LGFX_Device* device) {
   rpm_text.begin(140, 22, 200, 48, &fonts::FreeSansBold24pt7b, textdatum_t::middle_center);
   oil_text.begin(44, 33, 62, 30, &fonts::FreeSansBold18pt7b, textdatum_t::middle_right);
   inj_text.begin(382, 36, 94, 26, &fonts::FreeSansBold12pt7b, textdatum_t::middle_left);
-  status_text.begin(130, 200, 220, 18, &fonts::Font2, textdatum_t::middle_center);
   for (int i = 0; i < 3; ++i) {
     const int y = kMotorTop + i * kMotorPitch;
     motor_rpm[i].begin(66, y + 2, 110, 30, &fonts::FreeSansBold12pt7b, textdatum_t::middle_right);
@@ -344,12 +344,6 @@ bool begin(lgfx::LGFX_Device* device) {
   }
   display->endWrite();
   return sprites_ok;
-}
-
-void setStatus(const char* text, uint16_t color) {
-  display->startWrite();
-  status_text.show(text, color ? color : kGrey);
-  display->endWrite();
 }
 
 void render(const view::Model& m) {
@@ -430,8 +424,15 @@ void render(const view::Model& m) {
     state.fill = state.color == kWheelOff ? px(m.wheel_friction[w], 30) : 0;
     if (state.color != wheels[w].color || state.fill != wheels[w].fill) {
       wheels[w] = state;
-      display->fillRoundRect(kWheelX[w], kWheelY[w], 14, 30, 3, state.color);
-      if (state.fill > 0) display->fillRect(kWheelX[w], kWheelY[w] + 30 - state.fill, 14, state.fill, kWhite);
+      const int x = kWheelX[w], y = kWheelY[w];
+      display->fillRect(x, y, 14, 30, kBackground);  // clears the corners
+      display->fillRoundRect(x, y, 14, 30, 3, state.color);
+      if (state.fill > 0) {
+        // The fill keeps the rounded shape: the same rect, clipped to its part.
+        display->setClipRect(x, y + 30 - state.fill, 14, state.fill);
+        display->fillRoundRect(x, y, 14, 30, 3, kWhite);
+        display->clearClipRect();
+      }
     }
     if (m.tire_psi[w].valid) {
       std::snprintf(text, sizeof(text), "%.1f", m.tire_psi[w].value);

@@ -12,8 +12,6 @@ namespace ui {
 
 bool begin(lgfx::LGFX_Device* display);  // false if a sprite did not fit
 void render(const view::Model& model);
-// One line under the motor rows (empty hides it): demo name, link state.
-void setStatus(const char* text, uint16_t color);
 // Frames that drew something, and the time spent drawing, since last asked.
 void takeStats(uint32_t* frames, uint32_t* busy_us);
 

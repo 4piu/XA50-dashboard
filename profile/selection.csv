@@ -6,6 +6,15 @@ wheel_fl_mpa,0x7B0,,22 10 22,8..15,fast,1000
 wheel_rr_mpa,0x7B0,,22 10 22,16..23,fast,1000
 wheel_rl_mpa,0x7B0,,22 10 22,24..31,fast,1000
 steering_deg,0x7B0,,22 10 0D,0..15,fast,1000
+vsc_fr_active,0x7B0,,22 10 2D,40..40,fast,1000
+vsc_fl_active,0x7B0,,22 10 2D,41..41,fast,1000
+vsc_rr_active,0x7B0,,22 10 2D,42..42,fast,1000
+vsc_rl_active,0x7B0,,22 10 2D,43..43,fast,1000
+abs_fr_active,0x7B0,,22 10 2D,44..44,fast,1000
+abs_fl_active,0x7B0,,22 10 2D,45..45,fast,1000
+abs_rr_active,0x7B0,,22 10 2D,46..46,fast,1000
+abs_rl_active,0x7B0,,22 10 2D,47..47,fast,1000
+trc_active,0x7B0,,22 10 2D,29..29,fast,1000
 accelerator_pct,0x7D2,,22 10 60,0..7,fast,1000
 driving_force_kn,0x7D2,,22 15 EC,32..39,fast,1000
 regen_front_request_nm,0x7D2,,22 10 69,0..15,fast,1000

@@ -27,6 +27,7 @@ constexpr Read kReads[] = {
     {0, false, 0x1004, Group::kFast},
     {0, false, 0x1022, Group::kFast},
     {0, false, 0x100D, Group::kFast},
+    {0, false, 0x102D, Group::kFast},
     {1, false, 0x1060, Group::kFast},
     {1, false, 0x15EC, Group::kFast},
     {1, false, 0x1069, Group::kFast},
@@ -51,6 +52,15 @@ enum SignalId : uint8_t {
   kWheelRrMpa,
   kWheelRlMpa,
   kSteeringDeg,
+  kVscFrActive,
+  kVscFlActive,
+  kVscRrActive,
+  kVscRlActive,
+  kAbsFrActive,
+  kAbsFlActive,
+  kAbsRrActive,
+  kAbsRlActive,
+  kTrcActive,
   kAcceleratorPct,
   kDrivingForceKn,
   kRegenFrontRequestNm,
@@ -97,62 +107,80 @@ constexpr Signal kSignals[] = {
     {"wheel_rl_mpa", 2, 24, 31, 0.078431372549f, 0.0f, "MPa", "", true, 1000},
     // Steering Angle Value: raw * 0.1 - 3276.8 (verified)
     {"steering_deg", 3, 0, 15, 0.1f, -3276.8f, "°", "", true, 1000},
+    // FR Wheel VSC Ctrl Status: raw (not verified)
+    {"vsc_fr_active", 4, 40, 40, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // FL Wheel VSC Ctrl Status: raw (not verified)
+    {"vsc_fl_active", 4, 41, 41, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // RR Wheel VSC Ctrl Status: raw (not verified)
+    {"vsc_rr_active", 4, 42, 42, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // RL Wheel VSC Ctrl Status: raw (not verified)
+    {"vsc_rl_active", 4, 43, 43, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // FR Wheel ABS Ctrl Status: raw (not verified)
+    {"abs_fr_active", 4, 44, 44, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // FL Wheel ABS Ctrl Status: raw (not verified)
+    {"abs_fl_active", 4, 45, 45, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // RR Wheel ABS Ctrl Status: raw (not verified)
+    {"abs_rr_active", 4, 46, 46, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // RL Wheel ABS Ctrl Status: raw (not verified)
+    {"abs_rl_active", 4, 47, 47, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
+    // TRC(TRAC) Control: raw (not verified)
+    {"trc_active", 4, 29, 29, 1.0f, 0.0f, "", "0 = Out of controlling; 1 = Under Controlling", false, 1000},
     // Accelerator Position: raw * 0.5 (verified)
-    {"accelerator_pct", 4, 0, 7, 0.5f, 0.0f, "%", "", true, 1000},
+    {"accelerator_pct", 5, 0, 7, 0.5f, 0.0f, "%", "", true, 1000},
     // Output Driving Force: raw * 0.078125 - 10 (verified)
-    {"driving_force_kn", 5, 32, 39, 0.078125f, -10.0f, "kN", "", true, 1000},
+    {"driving_force_kn", 6, 32, 39, 0.078125f, -10.0f, "kN", "", true, 1000},
     // Request Motor Regenerative Brake Torque: raw * 0.125 - 4096 (verified)
-    {"regen_front_request_nm", 6, 0, 15, 0.125f, -4096.0f, "Nm", "", true, 1000},
+    {"regen_front_request_nm", 7, 0, 15, 0.125f, -4096.0f, "Nm", "", true, 1000},
     // Motor Regenerate Brake Execution Torque: raw * 0.125 - 4096 (verified)
-    {"regen_front_nm", 6, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
+    {"regen_front_nm", 7, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
     // Request Rear Motor Regenerative Brake Torque: raw * 0.125 - 4096 (not verified)
-    {"regen_rear_request_nm", 7, 0, 15, 0.125f, -4096.0f, "Nm", "", false, 1000},
+    {"regen_rear_request_nm", 8, 0, 15, 0.125f, -4096.0f, "Nm", "", false, 1000},
     // Rear Motor Regenerate Brake Execution Torque: raw * 0.125 - 4096 (not verified)
-    {"regen_rear_nm", 7, 16, 31, 0.125f, -4096.0f, "Nm", "", false, 1000},
+    {"regen_rear_nm", 8, 16, 31, 0.125f, -4096.0f, "Nm", "", false, 1000},
     // Engine Speed: raw * 0.25 (verified)
-    {"engine_rpm", 8, 0, 15, 0.25f, 0.0f, "rpm", "", true, 1000},
+    {"engine_rpm", 9, 0, 15, 0.25f, 0.0f, "rpm", "", true, 1000},
     // Generator Revolution: raw - 32768 (verified)
-    {"mg1_rpm", 9, 0, 15, 1.0f, -32768.0f, "rpm", "", true, 1000},
+    {"mg1_rpm", 10, 0, 15, 1.0f, -32768.0f, "rpm", "", true, 1000},
     // Generator Torque: raw * 0.125 - 4096 (verified)
-    {"mg1_nm", 9, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
+    {"mg1_nm", 10, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
     // Motor Revolution: raw - 32768 (verified)
-    {"mg2_rpm", 10, 0, 15, 1.0f, -32768.0f, "rpm", "", true, 1000},
+    {"mg2_rpm", 11, 0, 15, 1.0f, -32768.0f, "rpm", "", true, 1000},
     // Motor Torque: raw * 0.125 - 4096 (verified)
-    {"mg2_nm", 10, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
+    {"mg2_nm", 11, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
     // Rear Motor Revolution: raw - 32768 (verified)
-    {"rear_motor_rpm", 11, 0, 15, 1.0f, -32768.0f, "rpm", "", true, 1000},
+    {"rear_motor_rpm", 12, 0, 15, 1.0f, -32768.0f, "rpm", "", true, 1000},
     // Rear Motor Torque: raw * 0.125 - 4096 (verified)
-    {"rear_motor_nm", 11, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
+    {"rear_motor_nm", 12, 16, 31, 0.125f, -4096.0f, "Nm", "", true, 1000},
     // Engine Oil Pressure: raw * 0.078125 (verified)
-    {"oil_pressure_kpa", 12, 0, 15, 0.078125f, 0.0f, "kPa", "", true, 5000},
+    {"oil_pressure_kpa", 13, 0, 15, 0.078125f, 0.0f, "kPa", "", true, 5000},
     // Injection Mode: raw (verified)
-    {"injection_mode", 13, 0, 7, 1.0f, 0.0f, "", "0 = Port; 1 = Direct; 2 = Either", true, 5000},
+    {"injection_mode", 14, 0, 7, 1.0f, 0.0f, "", "0 = Port; 1 = Direct; 2 = Either", true, 5000},
     // Rheostat value: raw * 50 / 127 (not verified)
-    {"rheostat_pct", 14, 0, 7, 0.393700787402f, 0.0f, "%", "0 = 0.00; 1 = Unset", false, 5000},
+    {"rheostat_pct", 15, 0, 7, 0.393700787402f, 0.0f, "%", "0 = 0.00; 1 = Unset", false, 5000},
     // ID 1 Tire Inflation Pressure: raw (not verified)
-    {"tire_1_pressure", 15, 0, 7, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_1_pressure", 16, 0, 7, 1.0f, 0.0f, "", "", false, 15000},
     // ID 2 Tire Inflation Pressure: raw (not verified)
-    {"tire_2_pressure", 15, 8, 15, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_2_pressure", 16, 8, 15, 1.0f, 0.0f, "", "", false, 15000},
     // ID 3 Tire Inflation Pressure: raw (not verified)
-    {"tire_3_pressure", 15, 16, 23, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_3_pressure", 16, 16, 23, 1.0f, 0.0f, "", "", false, 15000},
     // ID 4 Tire Inflation Pressure: raw (not verified)
-    {"tire_4_pressure", 15, 24, 31, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_4_pressure", 16, 24, 31, 1.0f, 0.0f, "", "", false, 15000},
     // ID 1 Temperature in Tire: raw (not verified)
-    {"tire_1_temperature", 16, 0, 7, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_1_temperature", 17, 0, 7, 1.0f, 0.0f, "", "", false, 15000},
     // ID 2 Temperature in Tire: raw (not verified)
-    {"tire_2_temperature", 16, 8, 15, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_2_temperature", 17, 8, 15, 1.0f, 0.0f, "", "", false, 15000},
     // ID 3 Temperature in Tire: raw (not verified)
-    {"tire_3_temperature", 16, 16, 23, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_3_temperature", 17, 16, 23, 1.0f, 0.0f, "", "", false, 15000},
     // ID 4 Temperature in Tire: raw (not verified)
-    {"tire_4_temperature", 16, 24, 31, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_4_temperature", 17, 24, 31, 1.0f, 0.0f, "", "", false, 15000},
     // ID 1 Tire Position: raw (not verified)
-    {"tire_1_position", 17, 0, 7, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_1_position", 18, 0, 7, 1.0f, 0.0f, "", "", false, 15000},
     // ID 2 Tire Position: raw (not verified)
-    {"tire_2_position", 17, 8, 15, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_2_position", 18, 8, 15, 1.0f, 0.0f, "", "", false, 15000},
     // ID 3 Tire Position: raw (not verified)
-    {"tire_3_position", 17, 16, 23, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_3_position", 18, 16, 23, 1.0f, 0.0f, "", "", false, 15000},
     // ID 4 Tire Position: raw (not verified)
-    {"tire_4_position", 17, 24, 31, 1.0f, 0.0f, "", "", false, 15000},
+    {"tire_4_position", 18, 24, 31, 1.0f, 0.0f, "", "", false, 15000},
 };
 
 constexpr size_t kModuleCount = sizeof(kModules) / sizeof(kModules[0]);

@@ -71,13 +71,14 @@ dash's pressure formula and wheel positions are still being worked out.
   if they last 10 s, the ESP32 restarts.
 - Measured on the car (2026-11-15): about 129 reads/s, a fast cycle of about
   100 ms (every fast signal about 10 times a second), no timeouts or busy
-  replies over 4000 reads.
+  replies over 4000 reads. With the VSC/ABS read (13 fast reads): about 124
+  reads/s, a cycle of about 105 ms.
 
 ## Screen
 
 The preview's layout: RPM bar along the top; oil pressure, engine RPM, and
-injection mode; MG1, MG2, and rear motor rows (RPM, centre-zero torque bar,
-torque); pedal bars at the edges (fill = what the car does: regen green and
+injection mode; MG1, MG2, and MGR (rear motor) rows (RPM, centre-zero torque
+bar, torque); pedal bars at the edges (fill = what the car does: regen green and
 friction white for the brake, driving force blue for the accelerator; magenta
 tick = the driver's pedal); wheels with friction pressure and VSC/ABS; tire
 pressures; steering along the bottom.
@@ -90,7 +91,10 @@ pressures; steering along the bottom.
   friction 10 MPa, steering +/-500 deg. Placeholders until the drive: regen
   200 Nm, driving force 6 kN, MG1 100 Nm. Tire pressure uses the tentative
   `raw * 0.3 - 15.2` psi and position codes 1 FL, 2 FR, 3 RL, 4 RR.
-- VSC and ABS have no signal yet and stay off.
+- VSC and ABS come from the brake module's per-wheel control status
+  (`22 10 2D`, bits 40-47; TRC control, bit 29, is read too). They are
+  unverified: they read 0 so far and are to be confirmed in a safe place.
+- The steering angle is positive to the left; the bar fills toward the turn.
 - Rendering: every widget that changes has its own sprite (about 150 KB in
   all; 114 KB heap left) and is redrawn only when its pixels or text change.
   Fonts are LovyanGFX's built-in FreeSansBold (1-bit; equal-width digits).

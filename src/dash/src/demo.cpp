@@ -18,15 +18,16 @@ struct Scenario {
   float regen_pct, friction_pct, brake_pedal_pct, force_pct, accel_pedal_pct, steer_pct;
   float mg1[2], mg2[2], rear[2];  // rpm, Nm
   float wheel_mpa[4];             // FL FR RL RR
+  uint8_t abs_mask, vsc_mask;     // bit 0 FL, 1 FR, 2 RL, 3 RR
 };
 
 constexpr Scenario kScenarios[] = {
-    {"Accelerating", 2450, 1, 310, 0, 0, 0, 45, 42, -8, {-2100, -38}, {4200, 118}, {4300, 35}, {0, 0, 0, 0}},
-    {"Radar cruise", 1800, 0, 260, 0, 0, 0, 22, 0, 1, {-1500, -20}, {5200, 60}, {5300, 0}, {0, 0, 0, 0}},
-    {"Regen braking", 0, 1, 0, 26, 0, 24, 0, 0, 2, {0, 0}, {3800, -95}, {3900, -40}, {0, 0, 0, 0}},
-    {"Blended stop", 0, 1, 0, 8, 22, 30, 0, 0, 0, {0, 0}, {600, -30}, {620, -10}, {2.4f, 2.4f, 1.6f, 1.6f}},
-    {"Hard braking", 1150, 0, 180, 15, 70, 82, 0, 0, 12, {-800, -10}, {2100, -30}, {2150, -12}, {7.5f, 6.0f, 4.0f, 3.2f}},
-    {"Hold at engine start", 1000, 0, 150, 0, 25, 0, 0, 0, 0, {-1300, -45}, {0, 0}, {0, 0}, {2.3f, 2.3f, 2.3f, 2.3f}},
+    {"Accelerating", 2450, 1, 310, 0, 0, 0, 45, 42, -8, {-2100, -38}, {4200, 118}, {4300, 35}, {0, 0, 0, 0}, 0, 0},
+    {"Radar cruise", 1800, 0, 260, 0, 0, 0, 22, 0, 1, {-1500, -20}, {5200, 60}, {5300, 0}, {0, 0, 0, 0}, 0, 0},
+    {"Regen braking", 0, 1, 0, 26, 0, 24, 0, 0, 2, {0, 0}, {3800, -95}, {3900, -40}, {0, 0, 0, 0}, 0, 0},
+    {"Blended stop", 0, 1, 0, 8, 22, 30, 0, 0, 0, {0, 0}, {600, -30}, {620, -10}, {2.4f, 2.4f, 1.6f, 1.6f}, 0, 0},
+    {"Hard braking", 1150, 0, 180, 15, 70, 82, 0, 0, 12, {-800, -10}, {2100, -30}, {2150, -12}, {7.5f, 6.0f, 4.0f, 3.2f}, 0x0B, 0x04},
+    {"Hold at engine start", 1000, 0, 150, 0, 25, 0, 0, 0, 0, {-1300, -45}, {0, 0}, {0, 0}, {2.3f, 2.3f, 2.3f, 2.3f}, 0, 0},
 };
 constexpr size_t kScenarioCount = sizeof(kScenarios) / sizeof(kScenarios[0]);
 // After the scenarios: a sweep that moves every value, to load the renderer.
@@ -54,7 +55,8 @@ void write(const Scenario& s, uint32_t now) {
   set(profile::kBrakePedalMm, s.brake_pedal_pct / 100 * view::kBrakePedalFullMm, now);
   set(profile::kDrivingForceKn, s.force_pct / 100 * view::kDrivingForceFullKn, now);
   set(profile::kAcceleratorPct, s.accel_pedal_pct, now);
-  set(profile::kSteeringDeg, s.steer_pct / 100 * view::kSteeringFullDeg, now);
+  // The car reports left as positive; the preview's percentages are right-positive.
+  set(profile::kSteeringDeg, -s.steer_pct / 100 * view::kSteeringFullDeg, now);
   set(profile::kMg1Rpm, s.mg1[0], now);
   set(profile::kMg1Nm, s.mg1[1], now);
   set(profile::kMg2Rpm, s.mg2[0], now);
@@ -66,6 +68,15 @@ void write(const Scenario& s, uint32_t now) {
   set(profile::kWheelRlMpa, s.wheel_mpa[2], now);
   set(profile::kWheelRrMpa, s.wheel_mpa[3], now);
   set(profile::kRheostatPct, 100, now);
+  constexpr profile::SignalId kAbs[] = {profile::kAbsFlActive, profile::kAbsFrActive,
+                                        profile::kAbsRlActive, profile::kAbsRrActive};
+  constexpr profile::SignalId kVsc[] = {profile::kVscFlActive, profile::kVscFrActive,
+                                        profile::kVscRlActive, profile::kVscRrActive};
+  for (int w = 0; w < 4; ++w) {
+    set(kAbs[w], (s.abs_mask >> w) & 1, now);
+    set(kVsc[w], (s.vsc_mask >> w) & 1, now);
+  }
+  set(profile::kTrcActive, 0, now);
   // Tires: slots 1-4 report positions 3 4 1 2 (RL RR FL FR), as on the car.
   constexpr float kPsi[] = {34.1f, 34.5f, 34.8f, 35.0f};  // RL RR FL FR
   constexpr profile::SignalId kPressure[] = {profile::kTire1Pressure, profile::kTire2Pressure,
@@ -96,9 +107,17 @@ void apply(size_t index, uint32_t now) {
     const float a = 0.5f + 0.5f * std::sin(t * 1.3f);
     const float b = 0.5f + 0.5f * std::sin(t * 0.9f + 1);
     const float c = std::sin(t * 0.7f);
-    Scenario s = {"Sweep", 6000 * a, 1, 400 * a, 30 * b, 60 * (1 - b), 90 * b, 100 * a, 100 * a,
+    // RPM rests at 0 for part of each cycle, so OFF shows; the injection
+    // mode steps through port, direct, either every 2 s.
+    const float rpm = a < 0.15f ? 0 : 6000 * (a - 0.15f) / 0.85f;
+    const int injection = static_cast<int>(t / 2) % 3;
+    // ABS and VSC flags walk round the wheels.
+    const int step = static_cast<int>(t * 2) % 8;
+    const uint8_t abs_mask = step < 4 ? (1 << step) : 0;
+    const uint8_t vsc_mask = step >= 4 ? (1 << (step - 4)) : 0;
+    Scenario s = {"Sweep", rpm, injection, 400 * a, 30 * b, 60 * (1 - b), 90 * b, 100 * a, 100 * a,
                   100 * c, {-6000 * c, -90 * c}, {9000 * b, 202 * c}, {9000 * a, -121 * c},
-                  {10 * b, 9 * b, 6 * a, 5 * a}};
+                  {10 * b, 9 * b, 6 * a, 5 * a}, abs_mask, vsc_mask};
     write(s, now);
   }
   store::Health health = store::health();
