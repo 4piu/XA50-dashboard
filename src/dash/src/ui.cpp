@@ -64,13 +64,37 @@ class TextBox {
     shown_font_ = font;
     sprite_.fillScreen(kBackground);
     sprite_.setFont(font);
-    sprite_.setTextDatum(datum_);
+    sprite_.setTextDatum(textdatum_t::middle_left);
     sprite_.setTextColor(color);
+    // Tabular digits: every digit gets the widest digit's cell, so numbers
+    // keep their place as they change (the font's digits differ slightly).
+    int digit_w = 0;
+    char one[2] = {0, 0};
+    for (char c = '0'; c <= '9'; ++c) {
+      one[0] = c;
+      const int cw = sprite_.textWidth(one);
+      if (cw > digit_w) digit_w = cw;
+    }
+    int total = 0;
+    for (const char* p = text; *p; ++p) {
+      one[0] = *p;
+      total += (*p >= '0' && *p <= '9') ? digit_w : sprite_.textWidth(one);
+    }
     const int w = sprite_.width(), h = sprite_.height();
-    int ax = w / 2;
-    if (datum_ == textdatum_t::middle_left) ax = 0;
-    if (datum_ == textdatum_t::middle_right) ax = w - 1;
-    sprite_.drawString(text, ax, h / 2);
+    int x = (w - total) / 2;
+    if (datum_ == textdatum_t::middle_left) x = 0;
+    if (datum_ == textdatum_t::middle_right) x = w - total;
+    for (const char* p = text; *p; ++p) {
+      one[0] = *p;
+      const int cw = sprite_.textWidth(one);
+      if (*p >= '0' && *p <= '9') {
+        sprite_.drawString(one, x + (digit_w - cw) / 2, h / 2);
+        x += digit_w;
+      } else {
+        sprite_.drawString(one, x, h / 2);
+        x += cw;
+      }
+    }
     sprite_.pushSprite(display, x_, y_);
     ++drawn_;
   }
@@ -293,6 +317,9 @@ int8_t label_state[2] = {-1, -1};  // VSC, ABS
 uint16_t brake_icon_color = 0;
 
 constexpr int kMotorTop = 92, kMotorPitch = 36;
+// About 16 px clear of the brake triangle (ends at x 24), as the torque
+// numbers are of the accelerator's.
+constexpr int kMotorLabelX = 40;
 constexpr int kWheelX[] = {186, 280, 186, 280};
 constexpr int kWheelY[] = {222, 222, 264, 264};
 
@@ -305,17 +332,19 @@ void drawStatic() {
   display->setTextColor(kGrey);
   display->setTextDatum(textdatum_t::bottom_left);
   display->drawString("kPa", 108, 60);
-  display->setFont(&fonts::FreeSansBold9pt7b);
+  display->setFont(&fonts::Font2);
   display->setTextColor(kDim);
   display->setTextDatum(textdatum_t::top_right);
-  display->drawString("RPM", 174, 73);
+  display->drawString("RPM", 176, 74);
   display->setTextDatum(textdatum_t::top_left);
-  display->drawString("Nm", 400, 73);
+  display->drawString("Nm", 400, 74);
   static const char* const kMotorLabels[] = {"MG1", "MG2", "MGR"};
   display->setFont(&fonts::FreeSansBold9pt7b);
   display->setTextColor(kGrey);
   display->setTextDatum(textdatum_t::middle_left);
-  for (int i = 0; i < 3; ++i) display->drawString(kMotorLabels[i], 26, kMotorTop + i * kMotorPitch + 17);
+  for (int i = 0; i < 3; ++i) {
+    display->drawString(kMotorLabels[i], kMotorLabelX, kMotorTop + i * kMotorPitch + 17);
+  }
 }
 
 }  // namespace
@@ -330,7 +359,9 @@ bool begin(lgfx::LGFX_Device* device) {
   inj_text.begin(382, 36, 94, 26, &fonts::FreeSansBold12pt7b, textdatum_t::middle_left);
   for (int i = 0; i < 3; ++i) {
     const int y = kMotorTop + i * kMotorPitch;
-    motor_rpm[i].begin(66, y + 2, 110, 30, &fonts::FreeSansBold12pt7b, textdatum_t::middle_right);
+    // Starts after the widest label ("MGR", about 42 px).
+    motor_rpm[i].begin(kMotorLabelX + 46, y + 2, 176 - (kMotorLabelX + 46), 30,
+                       &fonts::FreeSansBold12pt7b, textdatum_t::middle_right);
     motor_bar[i].begin(186, y + 5, 204, 24, 4, 16);
     motor_nm[i].begin(400, y + 2, 54, 30, &fonts::FreeSansBold12pt7b, textdatum_t::middle_left);
   }
