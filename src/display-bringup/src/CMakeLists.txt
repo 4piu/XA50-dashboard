@@ -1,7 +1,7 @@
 idf_component_register(
   SRCS "main.cpp"
   INCLUDE_DIRS "."
-  REQUIRES LovyanGFX driver esp_adc esp_timer xa50_diag
+  REQUIRES lgfx driver esp_adc esp_timer xa50_diag xa50_board
 )
 
 # Keep the native-IDF configuration here so the same project also works with

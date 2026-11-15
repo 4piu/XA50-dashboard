@@ -79,14 +79,14 @@ Result openSession(Ecu ecu, Session session = Session::kExtended);
 Result readDid(Ecu ecu, uint16_t did, uint8_t* data, size_t capacity,
                size_t* length);
 
-// Bits first..last of data, numbered from 0 at the most significant bit of
-// data[0], as one unsigned big-endian number (at most 32 bits). Bits beyond
-// the data read as 0.
 // 21 <local ID>, for older modules (Read column 21 LL). On success, copies
 // the reply data (everything after 61 <local ID>) into data.
 Result readLocalId(Ecu ecu, uint8_t local_id, uint8_t* data, size_t capacity,
                    size_t* length);
 
+// Bits first..last of data, numbered from 0 at the most significant bit of
+// data[0], as one unsigned big-endian number (at most 32 bits). Bits beyond
+// the data read as 0.
 uint32_t bits(const uint8_t* data, size_t length, int first, int last);
 
 // Two's-complement value of raw over the given bit width.

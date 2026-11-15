@@ -6,6 +6,8 @@
 
 #include <LovyanGFX.hpp>
 
+#include "xa50_board.hpp"
+
 #include "runtime.hpp"
 
 #ifndef LCD_USE_DMA
@@ -62,24 +64,10 @@
 #include "xa50_diag.hpp"
 #endif
 
+// Pins and the display/touch setup are shared with the dashboard; this
+// namespace adds the fixture's build options and PWM channel choices.
 namespace board {
-constexpr int kLcdMosi = 13;
-constexpr int kLcdMiso = 12;
-constexpr int kLcdSclk = 14;
-constexpr int kLcdCs = 15;
-constexpr int kLcdDc = 2;
-constexpr int kLcdBacklight = 27;
-constexpr int kRgbLedRed = 4;
-constexpr int kRgbLedGreen = 16;
-constexpr int kRgbLedBlue = 17;
-#if TOUCH_DIAGNOSTIC
-constexpr int kTouchSda = 33;
-constexpr int kTouchScl = 32;
-constexpr int kTouchReset = 25;
-constexpr int kTouchI2cPort = 1;
-constexpr int kTouchI2cAddress = 0x5D;
-constexpr uint32_t kTouchI2cHz = 400000;
-#endif
+using namespace xa50_board;
 #if NATIVE_ESP_IDF
 constexpr int kRgbLedRedPwmChannel = 5;
 constexpr int kRgbLedGreenPwmChannel = 6;
@@ -101,125 +89,16 @@ constexpr int kLcdBacklightPwmTimer = 2;
 constexpr int kLcdBacklightPwmChannel = 10;
 constexpr int kLcdBacklightPwmTimer = 2;
 #endif
-#if SPEAKER_DIAGNOSTIC
-// GPIO26 is DAC channel 1 and feeds the 8002A amplifier input. GPIO25 (DAC
-// channel 0) is the touch reset and must stay untouched.
-constexpr int kSpeaker = 26;
-#endif
-#if CAN_DIAGNOSTIC || DIAG_DIAGNOSTIC
-// Both on connector CN1 (GND, IO22, IO21, 3V3) with the transceiver supply.
-// Matches the case wiring (IO21 to CTX, IO22 to CRX); change only together
-// with the wiring.
-constexpr int kCanTx = 21;
-constexpr int kCanRx = 22;
-#endif
 constexpr uint32_t kSpiWriteHz = LCD_SPI_FREQUENCY;
-constexpr uint32_t kSpiReadHz = 16000000;
 constexpr bool kUseDma = LCD_USE_DMA != 0;
-constexpr int kNativeWidth = 320;
-constexpr int kNativeHeight = 480;
-// Landscape with the SD slot, CN1, and P1 on the bottom edge.
-constexpr int kRotation = 3;
 #if LIGHT_DIAGNOSTIC
-// Front photoresistor R21, as on other boards of this family: GPIO34,
-// ADC1 channel 6 (to be confirmed by covering it).
-constexpr adc_channel_t kLightChannel = ADC_CHANNEL_6;
+constexpr adc_channel_t kLightChannel =
+    static_cast<adc_channel_t>(kLightAdcChannel);
 #endif
 }  // namespace board
 
-class BoardDisplay final : public lgfx::LGFX_Device {
- public:
-  BoardDisplay() {
-    {
-      auto config = bus_.config();
-      config.spi_host = SPI2_HOST;
-      config.spi_mode = 0;
-      config.freq_write = board::kSpiWriteHz;
-      config.freq_read = board::kSpiReadHz;
-      config.spi_3wire = false;
-      config.use_lock = true;
-      // On current ESP-IDF versions, any nonzero value requests an available
-      // SPI DMA channel rather than hard-coding channel ownership.
-      config.dma_channel = board::kUseDma ? 1 : 0;
-      config.pin_sclk = board::kLcdSclk;
-      config.pin_mosi = board::kLcdMosi;
-      config.pin_miso = board::kLcdMiso;
-      config.pin_dc = board::kLcdDc;
-      bus_.config(config);
-      panel_.setBus(&bus_);
-    }
-
-    {
-      auto config = panel_.config();
-      config.pin_cs = board::kLcdCs;
-      config.pin_rst = -1;
-      config.pin_busy = -1;
-      config.memory_width = board::kNativeWidth;
-      config.memory_height = board::kNativeHeight;
-      config.panel_width = board::kNativeWidth;
-      config.panel_height = board::kNativeHeight;
-      config.offset_x = 0;
-      config.offset_y = 0;
-      config.offset_rotation = 0;
-      config.readable = true;
-      config.invert = false;  // true showed a negative image (user, 2026-11-07)
-      config.rgb_order = false;
-      config.dlen_16bit = false;
-      config.bus_shared = false;
-      panel_.config(config);
-    }
-
-#if TOUCH_DIAGNOSTIC
-    {
-      auto config = touch_.config();
-      config.x_min = 0;
-      config.x_max = board::kNativeWidth - 1;
-      config.y_min = 0;
-      config.y_max = board::kNativeHeight - 1;
-      config.bus_shared = false;
-      config.offset_rotation = 0;
-      // This fixture's GT911 INT trace is tied to ground. Leaving pin_int
-      // disconnected in software forces polling and, critically, prevents
-      // the driver from ever attempting to drive the physical line.
-      config.pin_int = -1;
-      config.pin_rst = board::kTouchReset;
-      config.i2c_port = board::kTouchI2cPort;
-      config.i2c_addr = board::kTouchI2cAddress;
-      config.freq = board::kTouchI2cHz;
-      config.pin_sda = board::kTouchSda;
-      config.pin_scl = board::kTouchScl;
-      touch_.config(config);
-      panel_.setTouch(&touch_);
-    }
-#endif
-
-    setPanel(&panel_);
-  }
-
-#if TOUCH_DIAGNOSTIC
-  bool initTouchController() { return touch_.init(); }
-
-  int touchAddress() const { return touch_.config().i2c_addr; }
-
-  bool readTouchRegister(uint16_t reg, uint8_t* data, size_t length) const {
-    const uint8_t address[] = {static_cast<uint8_t>(reg >> 8),
-                               static_cast<uint8_t>(reg)};
-    return lgfx::i2c::transactionWriteRead(
-               board::kTouchI2cPort, touchAddress(), address,
-               sizeof(address), data, length, board::kTouchI2cHz)
-        .has_value();
-  }
-#endif
-
- private:
-  lgfx::Bus_SPI bus_;
-  lgfx::Panel_ST7796 panel_;
-#if TOUCH_DIAGNOSTIC
-  lgfx::Touch_GT911 touch_;
-#endif
-};
-
-BoardDisplay display;
+xa50_board::Display display(board::kSpiWriteHz, board::kUseDma,
+                            TOUCH_DIAGNOSTIC != 0);
 
 class ActiveLowRgbLed final {
  public:

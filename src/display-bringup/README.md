@@ -276,9 +276,14 @@ Five environments are intentionally retained during migration:
 - `esp32-3248s035c-dma-40mhz` is the Arduino 40 MHz DMA fallback;
 - `esp32-3248s035c-touch` is the Arduino 80 MHz touch parity profile.
 
-LovyanGFX 1.2.26 is pinned as a Git submodule under `components/`, which is the
-native ESP-IDF component boundary. A fresh clone must initialize submodules
-before building. `sdkconfig.defaults` and `partitions.csv` are tracked; the
+LovyanGFX 1.2.26 is pinned as a Git submodule in the repository root
+`components/LovyanGFX`, shared with the dashboard. Both projects build it
+through `components/lgfx`, which compiles only its ESP32 sources: LovyanGFX's
+own CMake also compiles every other platform's files, and their repeated file
+names collide in PlatformIO's object naming for components outside the project
+folder. The board definition (pins, panel, touch) is shared too, in
+`components/xa50_board`. A fresh clone must initialize submodules before
+building. `sdkconfig.defaults` and `partitions.csv` are tracked; the
 generated environment-specific `sdkconfig.*` files are ignored.
 
 The native firmware uses ESP-IDF `app_main`, FreeRTOS delays, `esp_timer`, GPIO,
