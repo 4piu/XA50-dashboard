@@ -78,5 +78,6 @@ Follow `PROTOCOL.md` in the XA50 repository. In short:
 - `transport`: [`components/xa50_diag`](../components/xa50_diag/README.md) on the ESP32 TWAI: session setup, DID and local ID reads, and ISO-TP. Its API can only send the frames above.
 - `acquisition`: `src/dash/src/acquisition.cpp`, the task that owns the bus. It runs the fast reads every cycle and one slow read in turn, reopens sessions, backs off, and decodes with `bits()` and the formulas.
 - `store`: `src/dash/src/store.cpp`, the latest sample per signal and health counters (no history yet).
-- `ui`: `src/dash/src/main.cpp` for now; reads the store only.
-- `fixtures/tests`: not written yet. Planned: a fake source playing the preview's scenarios, and sanitized payloads for conversion, invalid/stale, and transport failures.
+- `view`: `src/dash/src/view.cpp` turns the store into a view model (display values, bar fractions, validity, link state).
+- `ui`: `src/dash/src/ui.cpp` draws the view model only; it never reads the store or the bus.
+- `fixtures/tests`: `src/dash/src/demo.cpp` plays the preview's scenarios into the store (bench). Not written yet: sanitized payloads for conversion, invalid/stale, and transport failures.

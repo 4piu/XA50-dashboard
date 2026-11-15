@@ -40,6 +40,12 @@ Sample get(profile::SignalId id) {
   return sample;
 }
 
+void clear() {
+  portENTER_CRITICAL(&lock);
+  for (Sample& sample : samples) sample = Sample();
+  portEXIT_CRITICAL(&lock);
+}
+
 void putHealth(const Health& health) {
   portENTER_CRITICAL(&lock);
   current_health = health;

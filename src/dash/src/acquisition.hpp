@@ -14,6 +14,11 @@ struct Config {
 
 void start(const Config& config);
 
+// Paused, the task sends nothing and leaves the store alone (demo mode).
+// Sessions are reopened after a pause.
+void setPaused(bool paused);
+bool paused();
+
 // Turns the per-cycle CSV log on or off (from the console).
 void setLogging(bool on);
 bool logging();

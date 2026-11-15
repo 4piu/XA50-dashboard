@@ -1,0 +1,70 @@
+#pragma once
+
+#include <cstdint>
+
+// What the screen shows, computed from the store: values in display units
+// and bar fractions, each with its validity. The renderer draws only this;
+// it never reads the store or knows signal formulas.
+namespace view {
+
+struct Number {
+  bool valid = false;  // false: show "--" (never read, stale, or error)
+  float value = 0;
+};
+
+enum class Link : uint8_t {
+  kOk,       // fast signals are current
+  kNoData,   // nothing current (car off, modules silent)
+  kBusError, // the controller cannot send
+};
+
+enum Wheel : uint8_t { kFl, kFr, kRl, kRr, kWheelCount };
+
+struct Motor {
+  Number rpm;
+  Number nm;
+  float full_nm;  // bar end
+};
+
+struct Model {
+  Link link = Link::kNoData;
+  Number rpm;
+  Number oil_kpa;
+  int8_t injection = -1;  // -1 unknown, 0 port, 1 direct, 2 either, 3 off
+  // Bars as fractions 0..1 of their length (steering -1..1).
+  Number brake_regen;     // what the car does: regen part
+  Number brake_friction;  // friction part, stacked above regen
+  Number brake_pedal;     // the driver's pedal (tick)
+  Number accel_force;
+  Number accel_pedal;
+  Number steering;
+  Motor motors[3];  // MG1, MG2, rear
+  Number wheel_friction[kWheelCount];  // 0..1 of full scale
+  bool abs[kWheelCount] = {};  // no signal chosen yet: always off
+  bool vsc[kWheelCount] = {};
+  Number tire_psi[kWheelCount];
+};
+
+Model build(uint32_t now_ms);
+
+// Scales. Measured in the stationary test (2026-11-08) unless marked as a
+// placeholder, which the drive is to replace.
+constexpr float kRpmFull = 6000;
+constexpr float kRedZoneRpm = 5700;
+constexpr float kBrakePedalFullMm = 58;     // pedal floored
+constexpr float kFrictionFullMpa = 10;      // firm press read 8.8 MPa
+constexpr float kRegenFullNm = 200;         // placeholder: front + rear execution torque
+constexpr float kDrivingForceFullKn = 6;    // placeholder
+constexpr float kSteeringFullDeg = 500;     // lock to lock +/-500 deg
+constexpr float kMg1FullNm = 100;           // placeholder
+constexpr float kMg2FullNm = 202;           // published rating
+constexpr float kRearFullNm = 121;          // published rating
+// Brake icon colours: friction above this pressure, regen above this torque.
+constexpr float kFrictionOnMpa = 0.3f;
+constexpr float kRegenOnNm = 5;
+// TPMS (tentative, two points, 2026-11-15): psi = raw * 0.3 - 15.2; position
+// codes 1 FL, 2 FR, 3 RL, 4 RR (hypothesis).
+constexpr float kTirePsiPerCount = 0.3f;
+constexpr float kTirePsiOffset = -15.2f;
+
+}  // namespace view

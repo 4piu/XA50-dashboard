@@ -1,18 +1,19 @@
-// XA50 dashboard. Step 1: profile, acquisition, store, and a plain table of
-// every signal with its state, to measure the real refresh rate on the car
-// before the designed interface is drawn.
+// XA50 dashboard: acquisition (its own task) fills the store; this loop
+// builds the view model from the store and draws it.
 
-#include <cmath>
 #include <cstdio>
-#include <cstring>
 
 #include "acquisition.hpp"
+#include "demo.hpp"
 #include "driver/ledc.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "profile.generated.hpp"
 #include "store.hpp"
+#include "ui.hpp"
+#include "view.hpp"
 #include "xa50_board.hpp"
 
 namespace {
@@ -22,28 +23,9 @@ constexpr ledc_timer_t kBacklightTimer = LEDC_TIMER_2;
 constexpr ledc_channel_t kBacklightChannel = LEDC_CHANNEL_4;
 // Above hearing: at 5 kHz the 8002A amplifier picked the PWM up as a whine.
 constexpr uint32_t kBacklightPwmHz = 25000;
-
-constexpr int kRowHeight = 16;
-constexpr int kTableTop = 32;
-constexpr int kRows = (320 - kTableTop) / kRowHeight;  // per column
-constexpr int kColumnWidth = 240;
-
-constexpr uint16_t kBackground = 0x0000;
-constexpr uint16_t kValidColor = 0xFFFF;
-constexpr uint16_t kStaleColor = 0x7BEF;
-constexpr uint16_t kErrorColor = 0xF800;
-constexpr uint16_t kInvalidColor = 0xFFE0;
-constexpr uint16_t kUnsupportedColor = 0x07FF;
-constexpr uint16_t kNoneColor = 0x4208;
+constexpr uint32_t kFrameMs = 33;
 
 xa50_board::Display display(kSpiWriteHz, true, false);
-
-struct Cell {
-  char text[40];
-  uint16_t color;
-};
-Cell cells[profile::kSignalCount];
-char status_text[2][64];
 
 uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -64,105 +46,50 @@ void initBacklight() {
   ESP_ERROR_CHECK(ledc_channel_config(&channel));
 }
 
-void setBacklight(uint32_t duty) {
-  ledc_set_duty(LEDC_HIGH_SPEED_MODE, kBacklightChannel, duty);
-  ledc_update_duty(LEDC_HIGH_SPEED_MODE, kBacklightChannel);
-}
-
 // The backlight follows the meter rheostat (user, 2026-11-08) with a gamma
 // curve and a floor, so the lowest knob setting is dim but readable. Without
 // a fresh rheostat value the last brightness stays.
 void updateBacklight(uint32_t now) {
-  static uint32_t last_duty = 0;
+  static uint32_t last_duty = 255;
   const store::Sample sample = store::get(profile::kRheostatPct);
   if (store::shown(sample, profile::kRheostatPct, now) != store::Shown::kValid) return;
   float level = sample.value / 100.0f;
   level = level < 0 ? 0 : (level > 1 ? 1 : level);
   const uint32_t duty = 12 + static_cast<uint32_t>(243 * level * level);
   if (duty != last_duty) {
-    setBacklight(duty);
+    ledc_set_duty(LEDC_HIGH_SPEED_MODE, kBacklightChannel, duty);
+    ledc_update_duty(LEDC_HIGH_SPEED_MODE, kBacklightChannel);
     last_duty = duty;
   }
 }
 
-const char* unitText(const char* unit) {
-  return std::strcmp(unit, "\xC2\xB0") == 0 ? "deg" : unit;
+bool demo_on = false;
+size_t demo_index = 0;
+
+void showDemoStatus() {
+  char text[40];
+  std::snprintf(text, sizeof(text), "DEMO  %s", demo::name(demo_index));
+  ui::setStatus(demo_on ? text : "", 0);
 }
 
-void formatCell(size_t s, uint32_t now, Cell* cell) {
-  const auto id = static_cast<profile::SignalId>(s);
-  const profile::Signal& signal = profile::kSignals[s];
-  const store::Sample sample = store::get(id);
-  const store::Shown shown = store::shown(sample, id, now);
-  char value[12];
-  switch (shown) {
-    case store::Shown::kNone:
-      std::snprintf(value, sizeof(value), "-");
-      cell->color = kNoneColor;
+void handleKey(int key) {
+  switch (key) {
+    case 'l':
+      acquisition::setLogging(!acquisition::logging());
       break;
-    case store::Shown::kError:
-      std::snprintf(value, sizeof(value), "ERR");
-      cell->color = kErrorColor;
+    case 'd':
+      demo_on = !demo_on;
+      acquisition::setPaused(demo_on);
+      store::clear();
+      showDemoStatus();
+      std::printf("dash: demo %s\n", demo_on ? demo::name(demo_index) : "off");
       break;
-    case store::Shown::kInvalid:
-      std::snprintf(value, sizeof(value), "BAD");
-      cell->color = kInvalidColor;
+    case 'n':
+      if (!demo_on) break;
+      demo_index = (demo_index + 1) % demo::count();
+      showDemoStatus();
+      std::printf("dash: demo %s\n", demo::name(demo_index));
       break;
-    case store::Shown::kUnsupported:
-      std::snprintf(value, sizeof(value), "N/A");
-      cell->color = kUnsupportedColor;
-      break;
-    case store::Shown::kValid:
-    case store::Shown::kStale:
-      if (std::fabs(sample.value) >= 1000 || std::fabs(sample.value - std::round(sample.value)) < 1e-6f) {
-        std::snprintf(value, sizeof(value), "%.0f", sample.value);
-      } else {
-        std::snprintf(value, sizeof(value), "%.2f", sample.value);
-      }
-      cell->color = shown == store::Shown::kValid ? kValidColor : kStaleColor;
-      break;
-  }
-  std::snprintf(cell->text, sizeof(cell->text), "%-17.17s%8s %-4.4s", signal.id, value,
-                unitText(signal.unit));
-}
-
-void drawCell(size_t s) {
-  const int x = static_cast<int>(s / kRows) * kColumnWidth;
-  const int y = kTableTop + static_cast<int>(s % kRows) * kRowHeight;
-  display.setTextColor(cells[s].color, kBackground);
-  display.drawString(cells[s].text, x, y);
-}
-
-void renderTable(uint32_t now) {
-  for (size_t s = 0; s < profile::kSignalCount; ++s) {
-    Cell cell;
-    formatCell(s, now, &cell);
-    if (cell.color != cells[s].color || std::strcmp(cell.text, cells[s].text) != 0) {
-      cells[s] = cell;
-      drawCell(s);
-    }
-  }
-}
-
-void renderStatus() {
-  const store::Health health = store::health();
-  char lines[2][64];
-  std::snprintf(lines[0], sizeof(lines[0]), "XA50 dash  list %.7s  log %s", profile::kSourceCommit,
-                acquisition::logging() ? "on " : "off");
-  const uint32_t hz10 = health.fast_cycle_ms ? 10000 / health.fast_cycle_ms : 0;
-  std::snprintf(lines[1], sizeof(lines[1]),
-                "%3lu reads/s  cycle %3lu ms %2lu.%lu Hz  to %lu busy %lu R%lu%s",
-                static_cast<unsigned long>(health.reads_per_second),
-                static_cast<unsigned long>(health.fast_cycle_ms),
-                static_cast<unsigned long>(hz10 / 10), static_cast<unsigned long>(hz10 % 10),
-                static_cast<unsigned long>(health.timeouts),
-                static_cast<unsigned long>(health.busy_replies),
-                static_cast<unsigned long>(health.driver_restarts), health.bus_ok ? "" : " BUS");
-  for (int i = 0; i < 2; ++i) {
-    if (std::strcmp(lines[i], status_text[i]) == 0) continue;
-    std::strcpy(status_text[i], lines[i]);
-    display.setTextColor(i == 1 && !health.bus_ok ? kErrorColor : kValidColor, kBackground);
-    display.drawString(lines[i], 0, i * kRowHeight);
   }
 }
 
@@ -173,26 +100,32 @@ extern "C" void app_main() {
   display.init();
   display.setRotation(xa50_board::kRotation);
   display.setColorDepth(16);
-  display.fillScreen(kBackground);
-  display.setFont(&fonts::AsciiFont8x16);
-  // Pad every string to its full width so shorter text erases longer text.
-  display.setTextPadding(kColumnWidth);
+  if (!ui::begin(&display)) std::printf("dash: some widgets have no sprite\n");
+  std::printf("dash: free heap %u bytes after the UI\n",
+              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
 
   acquisition::start({xa50_board::kCanTx, xa50_board::kCanRx, false});
-  std::printf("dash: console keys: l = toggle the per-cycle CSV log\n");
+  std::printf("dash: console keys: l = CSV log, d = demo on/off, n = next demo\n");
 
-  uint32_t next_status_ms = 0;
+  uint32_t next_stats_ms = nowMs() + 5000;
   while (true) {
     const uint32_t now = nowMs();
-    renderTable(now);
-    if (static_cast<int32_t>(now - next_status_ms) >= 0) {
-      display.setTextPadding(480);
-      renderStatus();
-      display.setTextPadding(kColumnWidth);
-      next_status_ms = now + 500;
-    }
+    if (demo_on) demo::apply(demo_index, now);
+    ui::render(view::build(now));
     updateBacklight(now);
-    if (std::getchar() == 'l') acquisition::setLogging(!acquisition::logging());
-    vTaskDelay(pdMS_TO_TICKS(50));
+    handleKey(std::getchar());
+
+    if (static_cast<int32_t>(now - next_stats_ms) >= 0) {
+      uint32_t frames = 0, busy_us = 0;
+      ui::takeStats(&frames, &busy_us);
+      std::printf("U,%lu,frames=%lu,draw_ms_avg=%lu.%lu,draw_ms_total=%lu\n",
+                  static_cast<unsigned long>(now), static_cast<unsigned long>(frames),
+                  static_cast<unsigned long>(frames ? busy_us / frames / 1000 : 0),
+                  static_cast<unsigned long>(frames ? busy_us / frames / 100 % 10 : 0),
+                  static_cast<unsigned long>(busy_us / 1000));
+      next_stats_ms = now + 5000;
+    }
+    const uint32_t spent = nowMs() - now;
+    vTaskDelay(pdMS_TO_TICKS(spent < kFrameMs ? kFrameMs - spent : 1));
   }
 }

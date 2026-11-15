@@ -42,6 +42,8 @@ Config config;
 ModuleState modules[kModuleCount];
 store::Health health;
 volatile bool log_cycles = false;
+volatile bool pause_requested = false;
+volatile bool is_paused = false;
 uint32_t bus_error_since_ms = 0;
 uint32_t window_start_ms = 0;
 uint32_t window_reads = 0;
@@ -211,6 +213,15 @@ void task(void*) {
   window_start_ms = nowMs();
 
   while (true) {
+    if (pause_requested) {
+      if (!is_paused) {
+        for (ModuleState& state : modules) state = ModuleState();
+        is_paused = true;
+      }
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
+    is_paused = false;
     const uint32_t cycle_start = nowMs();
     bool sent = false;
     for (size_t r = 0; r < kReadCount; ++r) {
@@ -269,6 +280,13 @@ void start(const Config& start_config) {
   // core that installs the driver, which is this task.
   xTaskCreatePinnedToCore(task, "acquisition", 6144, nullptr, 5, nullptr, 1);
 }
+
+void setPaused(bool paused) {
+  pause_requested = paused;
+  // Wait for the task to finish its cycle, so no sample lands after this.
+  while (paused && !is_paused) vTaskDelay(pdMS_TO_TICKS(5));
+}
+bool paused() { return pause_requested; }
 
 void setLogging(bool on) { log_cycles = on; }
 bool logging() { return log_cycles; }

@@ -4,10 +4,10 @@ The XA50 secondary dash on the ESP32-3248S035C (ESP-IDF 5.5, LovyanGFX). It
 reads the signals in [`profile/selection.csv`](../../profile/selection.csv)
 over diagnostic requests and shows them.
 
-Status: step 1 of the build. Acquisition, the store, and the generated profile
-are in place; the screen is a plain table of every signal with its state, used
-to measure the refresh rate on the car. The designed interface (the preview's
-layout and font) comes next.
+Status: step 2 of the build. Acquisition, the store, and the generated profile
+run on the car; the screen draws the designed layout (the 480x320 preview) with
+placeholder scales where the drive has not given them yet. A demo mode plays
+the preview's scenarios for bench checks.
 
 ## Build and flash
 
@@ -30,7 +30,10 @@ CMake cache keeps the old ones.
 | `src/profile_types.hpp` | Types of the generated profile. |
 | `src/acquisition.cpp` | The task that owns the bus: sessions, reads, decoding, back-off. |
 | `src/store.cpp` | Latest sample per signal (value, time, quality) and health counters. |
-| `src/main.cpp` | Display, backlight, and the screen. |
+| `src/view.cpp` | Store to view model: display values, bar fractions, validity, link state. Holds the scales. |
+| `src/ui.cpp` | Draws the view model; knows nothing of signals or the bus. |
+| `src/demo.cpp` | Made-up samples for the bench (the preview's scenarios and a sweep). |
+| `src/main.cpp` | Display, backlight, the frame loop, and console keys. |
 
 Shared components live in the repository root `components/`: `xa50_diag`
 (sessions and reads), `xa50_board` (pins, panel, touch), and `lgfx` (LovyanGFX
@@ -70,20 +73,42 @@ dash's pressure formula and wheel positions are still being worked out.
   100 ms (every fast signal about 10 times a second), no timeouts or busy
   replies over 4000 reads.
 
-## Screen and console
+## Screen
 
-Each signal shows its value in a colour for its state: white valid, grey stale
-(older than its deadline), red transport error, yellow malformed reply, cyan
-refused, dark grey never read. The top lines show reads per second, the cycle
-time, timeouts, busy replies, and driver restarts. The backlight follows the
-meter rheostat.
+The preview's layout: RPM bar along the top; oil pressure, engine RPM, and
+injection mode; MG1, MG2, and rear motor rows (RPM, centre-zero torque bar,
+torque); pedal bars at the edges (fill = what the car does: regen green and
+friction white for the brake, driving force blue for the accelerator; magenta
+tick = the driver's pedal); wheels with friction pressure and VSC/ABS; tire
+pressures; steering along the bottom.
 
-The console (115200 baud) prints a health line every 5 s:
+- A value that is not current (never read, stale, or an error) shows `--` and
+  its bar empties; the last value is never shown as current. With no current
+  fast signal the RPM shows `NO DATA`; while the controller cannot send it
+  shows `BUS ERROR`.
+- Scales are in `view.hpp`. Measured: RPM 6000 (red from 5700), pedal 58 mm,
+  friction 10 MPa, steering +/-500 deg. Placeholders until the drive: regen
+  200 Nm, driving force 6 kN, MG1 100 Nm. Tire pressure uses the tentative
+  `raw * 0.3 - 15.2` psi and position codes 1 FL, 2 FR, 3 RL, 4 RR.
+- VSC and ABS have no signal yet and stay off.
+- Rendering: every widget that changes has its own sprite (about 150 KB in
+  all; 114 KB heap left) and is redrawn only when its pixels or text change.
+  Fonts are LovyanGFX's built-in FreeSansBold (1-bit; equal-width digits).
+  Measured: under 1 ms of drawing per frame live (parked), 13.5 ms with every value
+  moving (demo sweep), at about 30 frames/s; the read rate is unaffected.
+- The backlight follows the meter rheostat.
+
+## Console
+
+115200 baud. Keys: `d` demo on/off (acquisition pauses; the store is cleared
+both ways), `n` next demo scenario, `l` CSV log. Every 5 s it prints the
+acquisition and drawing health:
 
 ```text
 S,<ms>,reads_s=129,cycle_ms=100,ok=..,failed=..,timeouts=..,busy=..,restarts=..,bus=ok
+U,<ms>,frames=157,draw_ms_avg=0.7,draw_ms_total=114
 ```
 
-Press `l` to toggle a CSV log of every cycle: an `H,ms,cycle_ms,<signal ids>`
+`l` toggles a CSV log of every cycle: an `H,ms,cycle_ms,<signal ids>`
 header, then `D,<ms>,<cycle ms>,<values>` with empty fields for values that are
 not currently valid. Logging costs about 3% of the read rate.

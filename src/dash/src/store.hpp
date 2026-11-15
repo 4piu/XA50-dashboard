@@ -42,6 +42,8 @@ struct Health {
 void put(profile::SignalId id, const Sample& sample);
 Sample get(profile::SignalId id);
 void putHealth(const Health& health);
+// Forgets every sample (after the demo, so made-up values never linger).
+void clear();
 Health health();
 
 }  // namespace store
