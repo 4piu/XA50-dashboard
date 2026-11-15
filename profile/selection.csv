@@ -1,0 +1,36 @@
+id,request_id,address,read,bits,group,stale_ms
+brake_pedal_mm,0x7B0,,22 10 4C,0..7,fast,1000
+master_cylinder_mpa,0x7B0,,22 10 04,0..7,fast,1000
+wheel_fr_mpa,0x7B0,,22 10 22,0..7,fast,1000
+wheel_fl_mpa,0x7B0,,22 10 22,8..15,fast,1000
+wheel_rr_mpa,0x7B0,,22 10 22,16..23,fast,1000
+wheel_rl_mpa,0x7B0,,22 10 22,24..31,fast,1000
+steering_deg,0x7B0,,22 10 0D,0..15,fast,1000
+accelerator_pct,0x7D2,,22 10 60,0..7,fast,1000
+driving_force_kn,0x7D2,,22 15 EC,32..39,fast,1000
+regen_front_request_nm,0x7D2,,22 10 69,0..15,fast,1000
+regen_front_nm,0x7D2,,22 10 69,16..31,fast,1000
+regen_rear_request_nm,0x7D2,,22 10 6A,0..15,fast,1000
+regen_rear_nm,0x7D2,,22 10 6A,16..31,fast,1000
+engine_rpm,0x700,,22 1F 0C,0..15,fast,1000
+mg1_rpm,0x724,,22 12 0D,0..15,fast,1000
+mg1_nm,0x724,,22 12 0D,16..31,fast,1000
+mg2_rpm,0x724,,22 12 0C,0..15,fast,1000
+mg2_nm,0x724,,22 12 0C,16..31,fast,1000
+rear_motor_rpm,0x705,,22 12 26,0..15,fast,1000
+rear_motor_nm,0x705,,22 12 26,16..31,fast,1000
+oil_pressure_kpa,0x700,,22 10 74,0..15,slow,5000
+injection_mode,0x700,,22 10 1F,0..7,slow,5000
+rheostat_pct,0x7C0,,22 10 24,0..7,slow,5000
+tire_1_pressure,0x750,0x2A,21 30,0..7,slow,15000
+tire_2_pressure,0x750,0x2A,21 30,8..15,slow,15000
+tire_3_pressure,0x750,0x2A,21 30,16..23,slow,15000
+tire_4_pressure,0x750,0x2A,21 30,24..31,slow,15000
+tire_1_temperature,0x750,0x2A,21 16,0..7,slow,15000
+tire_2_temperature,0x750,0x2A,21 16,8..15,slow,15000
+tire_3_temperature,0x750,0x2A,21 16,16..23,slow,15000
+tire_4_temperature,0x750,0x2A,21 16,24..31,slow,15000
+tire_1_position,0x750,0x2A,21 36,0..7,slow,15000
+tire_2_position,0x750,0x2A,21 36,8..15,slow,15000
+tire_3_position,0x750,0x2A,21 36,16..23,slow,15000
+tire_4_position,0x750,0x2A,21 36,24..31,slow,15000
