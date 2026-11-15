@@ -2,10 +2,12 @@
 
 #include <cstdio>
 
+
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "logger.hpp"
 #include "profile.generated.hpp"
 #include "store.hpp"
 #include "xa50_diag.hpp"
@@ -184,19 +186,27 @@ void printHeader() {
   printf("\n");
 }
 
-void printCycle(uint32_t now) {
-  printf("D,%lu,%lu", static_cast<unsigned long>(now),
-         static_cast<unsigned long>(health.fast_cycle_ms));
-  for (size_t s = 0; s < profile::kSignalCount; ++s) {
+// One cycle as a CSV line: D,<ms>,<cycle ms>,<values>, empty where a value
+// is not current. Returns the length; *any_valid tells whether it has data.
+size_t formatCycle(uint32_t now, char* out, size_t size, bool* any_valid) {
+  *any_valid = false;
+  int used = std::snprintf(out, size, "D,%lu,%lu", static_cast<unsigned long>(now),
+                           static_cast<unsigned long>(health.fast_cycle_ms));
+  for (size_t s = 0; s < profile::kSignalCount && used < static_cast<int>(size); ++s) {
     const auto id = static_cast<profile::SignalId>(s);
     const store::Sample sample = store::get(id);
     if (store::shown(sample, id, now) == store::Shown::kValid) {
-      printf(",%.4g", sample.value);
+      used += std::snprintf(out + used, size - used, ",%.4g", sample.value);
+      *any_valid = true;
     } else {
-      printf(",");
+      used += std::snprintf(out + used, size - used, ",");
     }
   }
-  printf("\n");
+  if (used < static_cast<int>(size) - 1) {
+    out[used++] = '\n';
+    out[used] = 0;
+  }
+  return used < static_cast<int>(size) ? static_cast<size_t>(used) : size - 1;
 }
 
 void task(void*) {
@@ -210,6 +220,7 @@ void task(void*) {
          static_cast<unsigned>(profile::kSignalCount));
   bool header_printed = false;
   uint32_t seconds = 0;
+  bool logged_data = false;
   window_start_ms = nowMs();
 
   while (true) {
@@ -244,25 +255,40 @@ void task(void*) {
       window_reads = 0;
       window_start_ms = now;
       if (++seconds % 5 == 0) {
-        printf("S,%lu,reads_s=%lu,cycle_ms=%lu,ok=%lu,failed=%lu,timeouts=%lu,busy=%lu,"
-               "restarts=%lu,bus=%s\n",
-               static_cast<unsigned long>(now),
-               static_cast<unsigned long>(health.reads_per_second),
-               static_cast<unsigned long>(health.fast_cycle_ms),
-               static_cast<unsigned long>(health.reads_ok),
-               static_cast<unsigned long>(health.reads_failed),
-               static_cast<unsigned long>(health.timeouts),
-               static_cast<unsigned long>(health.busy_replies),
-               static_cast<unsigned long>(health.driver_restarts),
-               health.bus_ok ? "ok" : "error");
+        char line[200];
+        const logger::Card card = logger::card();
+        const int n = std::snprintf(
+            line, sizeof(line),
+            "S,%lu,reads_s=%lu,cycle_ms=%lu,ok=%lu,failed=%lu,timeouts=%lu,busy=%lu,"
+            "restarts=%lu,bus=%s,sd=%s,sd_dropped=%lu\n",
+            static_cast<unsigned long>(now), static_cast<unsigned long>(health.reads_per_second),
+            static_cast<unsigned long>(health.fast_cycle_ms),
+            static_cast<unsigned long>(health.reads_ok),
+            static_cast<unsigned long>(health.reads_failed),
+            static_cast<unsigned long>(health.timeouts),
+            static_cast<unsigned long>(health.busy_replies),
+            static_cast<unsigned long>(health.driver_restarts), health.bus_ok ? "ok" : "error",
+            card == logger::Card::kOk ? "ok" : (card == logger::Card::kNone ? "none" : "error"),
+            static_cast<unsigned long>(logger::droppedLines()));
+        if (n > 0 && n < static_cast<int>(sizeof(line))) {
+          std::fwrite(line, 1, n, stdout);
+          if (logged_data) logger::write(line, n);
+        }
       }
     }
     store::putHealth(health);
 
+    // The SD log takes cycles with data (car on); the console takes every
+    // cycle while its log is on.
+    static char line[1024];
+    bool any_valid = false;
+    const size_t length = formatCycle(now, line, sizeof(line), &any_valid);
+    logged_data = any_valid;
+    if (any_valid) logger::write(line, length);
     if (log_cycles) {
       if (!header_printed) printHeader();
       header_printed = true;
-      printCycle(now);
+      std::fwrite(line, 1, length, stdout);
     } else {
       header_printed = false;
     }

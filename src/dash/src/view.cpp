@@ -117,7 +117,9 @@ Model build(uint32_t now) {
     const Number raw = number(kPressure[slot], now);
     const int wheel = static_cast<int>(position.value) - 1;
     if (!position.valid || wheel < 0 || wheel >= kWheelCount) continue;
-    m.tire_psi[wheel].valid = raw.valid;
+    // Raw 0 until the module has heard from its sensors after startup, and
+    // 255 as the usual "no value" byte: both are unavailable, not a pressure.
+    m.tire_psi[wheel].valid = raw.valid && raw.value >= 1 && raw.value <= 254;
     m.tire_psi[wheel].value = raw.value * kTirePsiPerCount + kTirePsiOffset;
   }
   return m;

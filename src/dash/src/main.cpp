@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "lights.hpp"
+#include "logger.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "profile.generated.hpp"
@@ -58,6 +59,7 @@ extern "C" void app_main() {
   std::printf("dash: free heap %u bytes after the UI\n",
               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
 
+  logger::start();
   acquisition::start({xa50_board::kCanTx, xa50_board::kCanRx, false});
   std::printf("dash: console keys: l = CSV log, d = demo on/off, n = next demo\n");
 

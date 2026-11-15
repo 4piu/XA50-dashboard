@@ -33,6 +33,7 @@ CMake cache keeps the old ones.
 | `src/view.cpp` | Store to view model: display values, bar fractions, validity, link state. Holds the scales. |
 | `src/ui.cpp` | Draws the view model; knows nothing of signals or the bus. |
 | `src/demo.cpp` | Made-up samples for the bench (the preview's scenarios and a sweep). |
+| `src/logger.cpp` | Drive logs on the microSD card. |
 | `src/lights.cpp` | Backlight and the RGB status LED, dimmed with the rheostat. |
 | `src/main.cpp` | Display, the frame loop, and console keys. |
 
@@ -91,7 +92,8 @@ pressures; steering along the bottom.
 - Scales are in `view.hpp`. Measured: RPM 6000 (red from 5700), pedal 58 mm,
   friction 10 MPa, steering +/-500 deg. Placeholders until the drive: regen
   200 Nm, driving force 6 kN, MG1 100 Nm. Tire pressure uses the tentative
-  `raw * 0.3 - 15.2` psi and position codes 1 FL, 2 FR, 3 RL, 4 RR.
+  `raw * 0.3 - 15.2` psi and position codes 1 FL, 2 FR, 3 RL, 4 RR; raw 0
+  (no sensor heard yet after startup) and 255 show `--`.
 - VSC and ABS come from the brake module's per-wheel control status
   (`22 10 2D`, bits 40-47; TRC control, bit 29, is read too). They are
   unverified: they read 0 so far and are to be confirmed in a safe place.
@@ -119,9 +121,33 @@ both ways), `n` next demo scenario, `l` CSV log. Every 5 s it prints the
 acquisition and drawing health:
 
 ```text
-S,<ms>,reads_s=129,cycle_ms=100,ok=..,failed=..,timeouts=..,busy=..,restarts=..,bus=ok
+S,<ms>,reads_s=129,cycle_ms=100,ok=..,failed=..,timeouts=..,busy=..,restarts=..,bus=ok,sd=ok,sd_dropped=0
 U,<ms>,frames=157,draw_ms_avg=0.7,draw_ms_total=114
 ```
+
+## SD card log
+
+With a FAT32 microSD card in the slot (SPI3: CS 5, MOSI 23, MISO 19, SCK 18,
+the usual wiring of this board family; not yet confirmed with a card), the
+dash logs every cycle that has data, for offline analysis:
+
+- Files `logs/SSSSS-PP.CSV`: one session number per power-on (the next after
+  the highest on the card), a new part every 30 min or 32 MB. Each file
+  starts with a `#` line (schema, profile commit, session, part) and the `H`
+  header, then the same `D` and `S` lines as the console. Times are ms since
+  boot; there is no clock.
+- A file opens when data arrives and closes after 10 s without any, so when
+  the car is off and the cutoff removes power, the file is already closed.
+  While open it is synced every 5 s, so a power cut loses at most that.
+- When free space falls under 10 % of the card, the oldest files go. The
+  card is never formatted.
+- Lines go through a 16 KB buffer to a low-priority task; a slow card drops
+  lines (counted as `sd_dropped` in the `S` line) instead of slowing reads
+  or drawing. Without a card it retries every 10 s, so a card can be
+  inserted while running.
+- About 3 KB/s while driving, roughly 10 MB an hour.
+
+## Console log
 
 `l` toggles a CSV log of every cycle: an `H,ms,cycle_ms,<signal ids>`
 header, then `D,<ms>,<cycle ms>,<values>` with empty fields for values that are

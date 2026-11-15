@@ -37,6 +37,13 @@ constexpr int kSpeaker = 26;
 constexpr int kCanTx = 21;
 constexpr int kCanRx = 22;
 
+// microSD slot on its own SPI bus (SPI3): the usual wiring of this board
+// family, not yet confirmed on this board.
+constexpr int kSdCs = 5;
+constexpr int kSdMosi = 23;
+constexpr int kSdMiso = 19;
+constexpr int kSdSclk = 18;
+
 // Front photoresistor R21: GPIO34, ADC1 channel 6.
 constexpr int kLightAdcChannel = 6;
 
