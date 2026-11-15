@@ -127,9 +127,9 @@ U,<ms>,frames=157,draw_ms_avg=0.7,draw_ms_total=114
 
 ## SD card log
 
-With a FAT32 microSD card in the slot (SPI3: CS 5, MOSI 23, MISO 19, SCK 18,
-the usual wiring of this board family; not yet confirmed with a card), the
-dash logs every cycle that has data, for offline analysis:
+With a FAT32 microSD card in the slot (SPI3: CS 5, MOSI 23, MISO 19, SCK 18;
+confirmed with a 32 GB card), the dash logs every cycle that has data, for
+offline analysis:
 
 - Files `logs/SSSSS-PP.CSV`: one session number per power-on (the next after
   the highest on the card), a new part every 30 min or 32 MB. Each file
@@ -145,7 +145,9 @@ dash logs every cycle that has data, for offline analysis:
   lines (counted as `sd_dropped` in the `S` line) instead of slowing reads
   or drawing. Without a card it retries every 10 s, so a card can be
   inserted while running.
-- About 3 KB/s while driving, roughly 10 MB an hour.
+- About 3 KB/s while driving, roughly 10 MB an hour. Measured parked: no
+  dropped lines; about 122-125 reads/s with logging (formatting each line
+  costs a few percent, as the console log does).
 
 ## Console log
 

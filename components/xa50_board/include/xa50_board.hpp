@@ -37,8 +37,8 @@ constexpr int kSpeaker = 26;
 constexpr int kCanTx = 21;
 constexpr int kCanRx = 22;
 
-// microSD slot on its own SPI bus (SPI3): the usual wiring of this board
-// family, not yet confirmed on this board.
+// microSD slot on its own SPI bus (SPI3); confirmed by mounting a 32 GB
+// FAT32 card (2026-11-15).
 constexpr int kSdCs = 5;
 constexpr int kSdMosi = 23;
 constexpr int kSdMiso = 19;
