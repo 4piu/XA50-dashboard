@@ -34,14 +34,17 @@ constexpr uint32_t kReplyTimeoutMs = 250;
 // still last this long, restart the ESP32.
 constexpr uint32_t kRebootAfterMs = 10000;
 
-// The car counts as on while Hybrid Control answers: it is on whenever the
-// car is, and goes quiet with it. Other modules can stay awake after
-// car-off (the brake module answered for minutes on 2026-11-15); while the
-// car is off only Hybrid Control is asked, so they can sleep and the SD log
-// closes.
+// The car counts as on while Hybrid Control answers and its READY flag is
+// not 0. Other modules can stay awake after car-off (the brake module
+// answered for minutes on 2026-11-15), and Hybrid Control itself answered
+// for ~6 s after READY went off; the flag ends a drive at once, so the SD
+// log is synced before the power cutoff. Without a readable flag, answering
+// alone counts. While the car is off only the flag is read, once a second,
+// so the other modules can sleep. The flag's read is the first Hybrid
+// Control read in the profile.
 constexpr uint16_t kPresenceRequestId = 0x7D2;
 constexpr uint32_t kCarOffAfterMs = 1500;
-constexpr uint32_t kPresenceProbeMs = 2000;  // while off: one request this often
+constexpr uint32_t kPresenceProbeMs = 1000;  // while off: one request this often
 
 struct ModuleState {
   bool session_open = false;
@@ -243,7 +246,16 @@ void task(void*) {
     }
   }
   if (presence_module < 0) printf("acq: no Hybrid Control in the profile; car taken as on\n");
+  for (size_t r = 0; r < kReadCount; ++r) {
+    if (static_cast<int>(kReads[r].module) != presence_module) continue;
+    if (kSignals[profile::kHybridReady].read != r) {
+      printf("acq: the READY flag is not Hybrid Control's first read; the car-off probe "
+             "will not see READY return\n");
+    }
+    break;
+  }
   bool header_printed = false;
+  uint32_t next_probe_ms = 0;
   uint32_t seconds = 0;
   bool logged_data = false;
   window_start_ms = nowMs();
@@ -273,19 +285,26 @@ void task(void*) {
         }
       }
     } else {
-      // Car off: only Hybrid Control's first read, under its back-off.
-      for (size_t r = 0; r < kReadCount; ++r) {
-        if (static_cast<int>(kReads[r].module) == presence_module) {
-          sent |= runRead(r);
-          break;
+      // Car off: only Hybrid Control's first read (the READY flag), at most
+      // once a second, answered or not.
+      if (static_cast<int32_t>(cycle_start - next_probe_ms) >= 0) {
+        for (size_t r = 0; r < kReadCount; ++r) {
+          if (static_cast<int>(kReads[r].module) == presence_module) {
+            sent |= runRead(r);
+            break;
+          }
         }
+        next_probe_ms = cycle_start + kPresenceProbeMs;
       }
     }
 
     const uint32_t now = nowMs();
     const bool was_on = car_on;
-    car_on = presence_module < 0 ||
-             (presence_seen_ms != 0 && now - presence_seen_ms < kCarOffAfterMs);
+    const bool answering = presence_seen_ms != 0 && now - presence_seen_ms < kCarOffAfterMs;
+    const store::Sample ready = store::get(profile::kHybridReady);
+    const bool ready_off = ready.quality == store::Quality::kValid &&
+                           now - ready.time_ms < kCarOffAfterMs && ready.value < 1;
+    car_on = presence_module < 0 || (answering && !ready_off);
     if (car_on != was_on) {
       printf("acq: car %s\n", car_on ? "on" : "off");
       if (!car_on) {

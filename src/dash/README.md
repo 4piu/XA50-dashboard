@@ -69,11 +69,12 @@ dash's pressure formula and wheel positions are still being worked out.
   failed session, marks the module's signals as transport errors and backs it
   off for 1, 2, 4, then 8 s. A lost session (`7F 22 22/7E/7F`) is reopened
   before the next read. Replies time out after 250 ms.
-- The car counts as on while Hybrid Control (0x7D2) answers. When it has
-  not answered for 1.5 s (console `acq: car off`), only Hybrid Control is
-  asked, once every 2 s, and every other module is left alone: the brake
-  module kept answering for minutes after car-off while it was polled
-  (2026-11-15), which would keep it awake and the SD log open.
+- The car counts as on while Hybrid Control (0x7D2) answers and its READY
+  flag (`22 10 76` bit 15, unverified) is not 0; without a readable flag,
+  answering alone counts. Otherwise (console `acq: car off`) only the READY
+  flag is read, once a second, and every other module is left alone. In the
+  power-off test (2026-11-15) the brake module kept answering for minutes
+  while it was polled, and Hybrid Control for about 6 s after READY off.
 - Bus errors are recovered by `xa50_diag`, which reinstalls the TWAI driver;
   if they last 10 s, the ESP32 restarts.
 - Measured on the car (2026-11-15): about 129 reads/s, a fast cycle of about
@@ -143,7 +144,7 @@ offline analysis:
   boot; there is no clock.
 - A file opens while the car is on (Hybrid Control answering) and closes 10 s
   after it goes off. It is synced every 2 s, and at once when the car goes
-  off (console: `log: data stopped, file synced`, about 1.5 s after), because
+  off (console: `log: data stopped, file synced`), because
   the cutoff (13 V off) removes power seconds after car-off: the file is then
   consistent even though it is still open.
 - The card is FAT32 (FatFs), which has no journal. A power cut while
