@@ -140,8 +140,10 @@ offline analysis:
 - Files `logs/SSSSS-PP.CSV`: one session number per power-on (the next after
   the highest on the card), a new part every 30 min or 32 MB. Each file
   starts with a `#` line (schema, profile commit, session, part) and the `H`
-  header, then the same `D` and `S` lines as the console. Times are ms since
-  boot; there is no clock.
+  header, then the same `D` and `S` lines as the console, and `E,<ms>,car
+  off` when the car goes off, written just before the car-off sync: a file
+  that holds it was synced before the power went. Times are ms since boot;
+  there is no clock. `tools/check-logs.py` checks a copied `logs` folder.
 - A file opens while the car is on (Hybrid Control answering) and closes 10 s
   after it goes off. It is synced every 2 s, and at once when the car goes
   off (console: `log: data stopped, file synced`), because

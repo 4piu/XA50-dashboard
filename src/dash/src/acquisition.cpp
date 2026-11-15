@@ -358,6 +358,12 @@ void task(void*) {
     if (car_on) {
       logger::write(line, length);
     } else if (logged_data) {
+      // End marker, then sync: a file that holds it was synced before the
+      // power went (tools/check-logs.py reports it).
+      char end[40];
+      const int n = std::snprintf(end, sizeof(end), "E,%lu,car off\n",
+                                  static_cast<unsigned long>(now));
+      if (n > 0) logger::write(end, static_cast<size_t>(n));
       logger::syncSoon();
     }
     logged_data = car_on;

@@ -4,7 +4,9 @@ Usage: python tools/check-logs.py LOGS_DIR
 
 For each SSSSS-PP.CSV file: the '#' and 'H' header lines, that every D line
 has the header's column count, that times only increase, and how the file
-ends (a complete last line, or a partial one cut by a power loss). Prints a
+ends (a complete last line, or a partial one cut by a power loss, and
+whether the car-off marker E, written just before the car-off sync, made
+it to the card). Prints a
 line per file and a summary; reads only, never changes the files.
 """
 
@@ -34,6 +36,7 @@ def check(path):
         columns = header.count(",") + 1
     d_lines = 0
     s_lines = 0
+    ended = False
     last_ms = -1
     first_ms = None
     for number, line in enumerate(lines, 1):
@@ -53,6 +56,8 @@ def check(path):
             last_ms = ms
         elif line.startswith("S,"):
             s_lines += 1
+        elif line.startswith("E,"):
+            ended = True
         elif line.startswith(("#", "H,")):
             continue
         elif "\x00" in line:
@@ -61,6 +66,7 @@ def check(path):
             problems.append(f"line {number}: unknown line {line[:30]!r}")
     span = f"{(last_ms - first_ms) / 1000:.1f} s" if first_ms is not None else "no data"
     end = "complete last line" if complete_end else f"partial last line ({len(partial)} bytes)"
+    end += "; car-off marker" if ended else "; no car-off marker (cut before the sync, or older firmware)"
     return f"{d_lines} D, {s_lines} S lines, {span}; {end}", problems
 
 
