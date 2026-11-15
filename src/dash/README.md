@@ -136,9 +136,16 @@ offline analysis:
   starts with a `#` line (schema, profile commit, session, part) and the `H`
   header, then the same `D` and `S` lines as the console. Times are ms since
   boot; there is no clock.
-- A file opens when data arrives and closes after 10 s without any, so when
-  the car is off and the cutoff removes power, the file is already closed.
-  While open it is synced every 5 s, so a power cut loses at most that.
+- A file opens when fast signals are current (the car is on) and closes 10 s
+  after they stop, about 11 s after car-off, so the power cutoff (about a
+  minute later) finds it closed. While open it is synced every 5 s.
+- The card is FAT32 (FatFs), which has no journal. A power cut while
+  logging loses at most the last 5 s; space written since the last sync can
+  be left as lost clusters (harmless; a PC disk check frees it). A cut
+  during the brief metadata write of a sync could damage the filesystem,
+  which is unlikely; cheap cards can also corrupt themselves on power loss,
+  so use a high-endurance (dashcam) card. A partial last line is skipped by
+  readers.
 - When free space falls under 10 % of the card, the oldest files go. The
   card is never formatted.
 - Lines go through a 16 KB buffer to a low-priority task; a slow card drops

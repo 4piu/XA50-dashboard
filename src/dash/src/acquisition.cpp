@@ -187,9 +187,12 @@ void printHeader() {
 }
 
 // One cycle as a CSV line: D,<ms>,<cycle ms>,<values>, empty where a value
-// is not current. Returns the length; *any_valid tells whether it has data.
-size_t formatCycle(uint32_t now, char* out, size_t size, bool* any_valid) {
-  *any_valid = false;
+// is not current. Returns the length; *live tells whether any fast signal
+// is current (the car is on). Slow values stay current for up to 15 s after
+// the car goes off, so they do not count: the SD file must close well before
+// the power cutoff.
+size_t formatCycle(uint32_t now, char* out, size_t size, bool* live) {
+  *live = false;
   int used = std::snprintf(out, size, "D,%lu,%lu", static_cast<unsigned long>(now),
                            static_cast<unsigned long>(health.fast_cycle_ms));
   for (size_t s = 0; s < profile::kSignalCount && used < static_cast<int>(size); ++s) {
@@ -197,7 +200,7 @@ size_t formatCycle(uint32_t now, char* out, size_t size, bool* any_valid) {
     const store::Sample sample = store::get(id);
     if (store::shown(sample, id, now) == store::Shown::kValid) {
       used += std::snprintf(out + used, size - used, ",%.4g", sample.value);
-      *any_valid = true;
+      if (profile::kReads[kSignals[s].read].group == profile::Group::kFast) *live = true;
     } else {
       used += std::snprintf(out + used, size - used, ",");
     }
@@ -281,10 +284,10 @@ void task(void*) {
     // The SD log takes cycles with data (car on); the console takes every
     // cycle while its log is on.
     static char line[1024];
-    bool any_valid = false;
-    const size_t length = formatCycle(now, line, sizeof(line), &any_valid);
-    logged_data = any_valid;
-    if (any_valid) logger::write(line, length);
+    bool live = false;
+    const size_t length = formatCycle(now, line, sizeof(line), &live);
+    logged_data = live;
+    if (live) logger::write(line, length);
     if (log_cycles) {
       if (!header_printed) printHeader();
       header_printed = true;
