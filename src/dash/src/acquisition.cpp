@@ -286,8 +286,12 @@ void task(void*) {
     static char line[1024];
     bool live = false;
     const size_t length = formatCycle(now, line, sizeof(line), &live);
+    if (live) {
+      logger::write(line, length);
+    } else if (logged_data) {
+      logger::syncSoon();  // the data just stopped
+    }
     logged_data = live;
-    if (live) logger::write(line, length);
     if (log_cycles) {
       if (!header_printed) printHeader();
       header_printed = true;

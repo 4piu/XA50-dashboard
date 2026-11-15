@@ -28,7 +28,7 @@ constexpr char kMount[] = "/sdcard";
 constexpr char kDir[] = "/sdcard/logs";
 constexpr size_t kBufferBytes = 16 * 1024;  // ~7 s of lines at ~10 cycles/s
 constexpr size_t kChunk = 2048;
-constexpr uint32_t kSyncMs = 5000;           // at most this much is lost at a power cut
+constexpr uint32_t kSyncMs = 2000;           // at most this much is lost at a power cut
 constexpr uint32_t kIdleCloseMs = 10000;     // no data this long: close the file
 constexpr uint32_t kPartMs = 30 * 60 * 1000;
 constexpr long kPartBytes = 32L * 1024 * 1024;
@@ -39,6 +39,7 @@ constexpr int kSdMhz = 20;
 StreamBufferHandle_t buffer = nullptr;
 volatile Card card_state = Card::kNone;
 std::atomic<uint32_t> dropped{0};
+std::atomic<bool> sync_requested{false};
 sdmmc_card_t* card_handle = nullptr;
 bool bus_ready = false;
 
@@ -195,7 +196,7 @@ void task(void*) {
   uint32_t next_mount_ms = 0;
   bool first_try = true;
   while (true) {
-    const size_t got = xStreamBufferReceive(buffer, chunk, sizeof(chunk), pdMS_TO_TICKS(200));
+    const size_t got = xStreamBufferReceive(buffer, chunk, sizeof(chunk), pdMS_TO_TICKS(50));
     const uint32_t now = nowMs();
 
     if (card_state != Card::kOk) {
@@ -236,7 +237,14 @@ void task(void*) {
         continue;
       }
     }
-    if (file && now - last_sync_ms >= kSyncMs) {
+    // A requested sync waits until the buffer is drained, so it covers every
+    // line written before the data stopped.
+    const bool requested = sync_requested.load() && xStreamBufferIsEmpty(buffer);
+    if (requested) {
+      sync_requested = false;
+      if (file) printf("log: data stopped, file synced\n");
+    }
+    if (file && (requested || now - last_sync_ms >= kSyncMs)) {
       fflush(file);
       fsync(fileno(file));
       last_sync_ms = now;
@@ -271,6 +279,8 @@ bool write(const char* line, size_t length) {
   }
   return true;
 }
+
+void syncSoon() { sync_requested = true; }
 
 Card card() { return card_state; }
 uint32_t droppedLines() { return dropped; }

@@ -137,10 +137,12 @@ offline analysis:
   header, then the same `D` and `S` lines as the console. Times are ms since
   boot; there is no clock.
 - A file opens when fast signals are current (the car is on) and closes 10 s
-  after they stop, about 11 s after car-off, so the power cutoff (about a
-  minute later) finds it closed. While open it is synced every 5 s.
+  after they stop. It is synced every 2 s, and at once when the fast signals
+  stop (console: `log: data stopped, file synced`), because the cutoff (13 V
+  off) removes power seconds after car-off: the file is then consistent even
+  though it is still open.
 - The card is FAT32 (FatFs), which has no journal. A power cut while
-  logging loses at most the last 5 s; space written since the last sync can
+  logging loses at most the last 2 s; space written since the last sync can
   be left as lost clusters (harmless; a PC disk check frees it). A cut
   during the brief metadata write of a sync could damage the filesystem,
   which is unlikely; cheap cards can also corrupt themselves on power loss,
