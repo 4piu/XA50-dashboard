@@ -72,7 +72,11 @@ dash applies its own pressure formula and position mapping (see Screen).
 - The car counts as on while Hybrid Control (0x7D2) answers and its READY
   flag (`22 10 76` bit 15, unverified) is not 0; without a readable flag,
   answering alone counts. Otherwise (console `acq: car off`) only the READY
-  flag is read, once a second, and every other module is left alone. In the
+  flag is read, every 2 s for the first minute and then every 30 s, and
+  every other module is left alone: with the cutoff now a 12.2 V failsafe,
+  the dash stays powered after car-off until the switch is turned off, and
+  the parked car's network should be left to sleep. A start is noticed
+  within 30 s at worst. In the
   power-off test (2026-11-15) the brake module kept answering for minutes
   while it was polled, and Hybrid Control for about 6 s after READY off.
 - Bus errors are recovered by `xa50_diag`, which reinstalls the TWAI driver;

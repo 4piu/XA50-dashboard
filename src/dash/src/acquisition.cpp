@@ -44,7 +44,14 @@ constexpr uint32_t kRebootAfterMs = 10000;
 // Control read in the profile.
 constexpr uint16_t kPresenceRequestId = 0x7D2;
 constexpr uint32_t kCarOffAfterMs = 1500;
-constexpr uint32_t kPresenceProbeMs = 1000;  // while off: one request this often
+// While the car is off, one probe every kPresenceProbeMs for the first
+// kQuickProbeForMs (a restart is noticed quickly), then every kSlowProbeMs:
+// the cutoff no longer removes power at car-off (12.2 V failsafe since
+// 2026-11-16), and a parked car's network should be left to sleep. A start
+// is then noticed within kSlowProbeMs.
+constexpr uint32_t kPresenceProbeMs = 2000;
+constexpr uint32_t kQuickProbeForMs = 60000;
+constexpr uint32_t kSlowProbeMs = 30000;
 
 struct ModuleState {
   bool session_open = false;
@@ -256,6 +263,7 @@ void task(void*) {
   }
   bool header_printed = false;
   uint32_t next_probe_ms = 0;
+  uint32_t off_since_ms = nowMs();  // the car counts as off from boot
   bool ready_readable = false;
   uint32_t seconds = 0;
   bool logged_data = false;
@@ -286,8 +294,8 @@ void task(void*) {
         }
       }
     } else {
-      // Car off: only Hybrid Control's first read (the READY flag), at most
-      // once a second, answered or not.
+      // Car off: only Hybrid Control's first read (the READY flag), on the
+      // probe schedule above, answered or not.
       if (static_cast<int32_t>(cycle_start - next_probe_ms) >= 0) {
         for (size_t r = 0; r < kReadCount; ++r) {
           if (static_cast<int>(kReads[r].module) == presence_module) {
@@ -295,7 +303,9 @@ void task(void*) {
             break;
           }
         }
-        next_probe_ms = cycle_start + kPresenceProbeMs;
+        next_probe_ms = cycle_start + (cycle_start - off_since_ms < kQuickProbeForMs
+                                           ? kPresenceProbeMs
+                                           : kSlowProbeMs);
       }
     }
 
@@ -318,6 +328,8 @@ void task(void*) {
       if (!car_on) {
         // Other modules' sessions lapse while they are not asked.
         for (ModuleState& state : modules) state.session_open = false;
+        off_since_ms = now;
+        next_probe_ms = now + kPresenceProbeMs;
       }
     }
     health.fast_cycle_ms = now - cycle_start;
