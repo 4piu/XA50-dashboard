@@ -21,12 +21,16 @@ constexpr uint16_t kDim = rgb(0x6B717A);
 // Darker than the white friction and text so the fills read apart (user).
 constexpr uint16_t kGreen = rgb(0x1E9E55);
 constexpr uint16_t kBlue = rgb(0x1F7FC4);
+// Palette: green = energy recovered, blue = battery power used, orange =
+// force at the wheels (friction braking, driving force); white is for
+// readings (text, RPM, steering).
+constexpr uint16_t kOrange = rgb(0xFF8A1F);
 constexpr uint16_t kMagenta = rgb(0xFF3DD8);
 constexpr uint16_t kRed = rgb(0xE5484D);
 constexpr uint16_t kRedZone = rgb(0x622E34);  // red at 35 % over the track
 constexpr uint16_t kWheelOff = rgb(0x22272E);
 constexpr uint16_t kAbs = rgb(0xE5232B);
-constexpr uint16_t kVsc = rgb(0xFFB000);
+constexpr uint16_t kVsc = rgb(0xFFD60A);  // clear yellow, apart from orange
 constexpr uint16_t kLabelOff = rgb(0x16191E);
 constexpr uint16_t kLabelOffText = rgb(0x3A4049);
 
@@ -257,7 +261,8 @@ class RpmBar {
 
 struct WheelState {
   uint16_t color = 0;
-  int fill = -1;
+  int regen = -1;     // px from the bottom, green
+  int friction = -1;  // px above the regen, orange
 };
 
 // Number with thousands separators and an ASCII minus.
@@ -481,36 +486,46 @@ void render(const view::Model& m) {
   int friction = px(m.brake_friction, PedalBar::kH);
   if (regen + friction > PedalBar::kH) friction = PedalBar::kH - regen;
   const int brake_tick = m.brake_pedal.valid && m.brake_pedal.value > 0 ? px(m.brake_pedal, PedalBar::kH) : -1;
-  brake_bar.show(regen, kGreen, friction, kWhite, brake_tick);
+  brake_bar.show(regen, kGreen, friction, kOrange, brake_tick);
   const int accel_tick = m.accel_pedal.valid && m.accel_pedal.value > 0 ? px(m.accel_pedal, PedalBar::kH) : -1;
-  accel_bar.show(px(m.accel_force, PedalBar::kH), kBlue, 0, kBlue, accel_tick);
+  accel_bar.show(px(m.accel_force, PedalBar::kH), kOrange, 0, kOrange, accel_tick);
   steering_bar.show(px(m.steering, 174), kWhite, kWhite);
 
   const bool friction_on = m.brake_friction.valid && m.brake_friction.value * view::kFrictionFullMpa > view::kFrictionOnMpa;
   const bool regen_on = m.brake_regen.valid && m.brake_regen.value * view::kRegenFullNm > view::kRegenOnNm;
-  const uint16_t icon = friction_on ? kWhite : (regen_on ? kGreen : kDim);
+  const uint16_t icon = friction_on ? kOrange : (regen_on ? kGreen : kDim);
   if (icon != brake_icon_color) {
     drawBrakeIcon(icon);
     brake_icon_color = icon;
   }
 
-  // Wheels: white fill = friction pressure; solid yellow VSC, solid red ABS.
+  // Wheels, like the brake bar: green = the axle's regen from the bottom,
+  // orange = friction pressure above it; solid yellow VSC, solid red ABS.
   bool any_vsc = false, any_abs = false;
   for (int w = 0; w < view::kWheelCount; ++w) {
     any_vsc |= m.vsc[w];
     any_abs |= m.abs[w];
     WheelState state;
     state.color = m.abs[w] ? kAbs : (m.vsc[w] ? kVsc : kWheelOff);
-    state.fill = state.color == kWheelOff ? px(m.wheel_friction[w], 30) : 0;
-    if (state.color != wheels[w].color || state.fill != wheels[w].fill) {
+    const bool solid = state.color != kWheelOff;
+    state.regen = solid ? 0 : px(m.wheel_regen[w], 30);
+    state.friction = solid ? 0 : px(m.wheel_friction[w], 30);
+    if (state.regen + state.friction > 30) state.friction = 30 - state.regen;
+    if (state.color != wheels[w].color || state.regen != wheels[w].regen ||
+        state.friction != wheels[w].friction) {
       wheels[w] = state;
       const int x = kWheelX[w], y = kWheelY[w];
       display->fillRect(x, y, 14, 30, kBackground);  // clears the corners
       display->fillRoundRect(x, y, 14, 30, 3, state.color);
-      if (state.fill > 0) {
-        // The fill keeps the rounded shape: the same rect, clipped to its part.
-        display->setClipRect(x, y + 30 - state.fill, 14, state.fill);
-        display->fillRoundRect(x, y, 14, 30, 3, kWhite);
+      // Fills keep the rounded shape: the same rect, clipped to their part.
+      if (state.regen > 0) {
+        display->setClipRect(x, y + 30 - state.regen, 14, state.regen);
+        display->fillRoundRect(x, y, 14, 30, 3, kGreen);
+        display->clearClipRect();
+      }
+      if (state.friction > 0) {
+        display->setClipRect(x, y + 30 - state.regen - state.friction, 14, state.friction);
+        display->fillRoundRect(x, y, 14, 30, 3, kOrange);
         display->clearClipRect();
       }
     }

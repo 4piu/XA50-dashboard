@@ -46,6 +46,7 @@ struct Model {
   Number steering;  // -1 full left .. 1 full right
   Motor motors[3];  // MG1, MG2, rear
   Number wheel_friction[kWheelCount];  // 0..1 of full scale
+  Number wheel_regen[kWheelCount];     // the axle's regen, 0..1 of kRegenFullNm
   bool abs[kWheelCount] = {};
   bool vsc[kWheelCount] = {};
   Number tire_psi[kWheelCount];
@@ -59,7 +60,7 @@ Model build(uint32_t now_ms);
 constexpr float kRpmFull = 6000;
 constexpr float kRedZoneRpm = 5700;
 constexpr float kBrakePedalFullMm = 58;     // pedal floored
-constexpr float kFrictionFullMpa = 10;      // firm press read 8.8 MPa
+constexpr float kFrictionFullMpa = 9;       // pedal floored at a stop: ~8.8 MPa
 constexpr float kRegenFullNm = 200;         // placeholder: front + rear execution torque
 constexpr float kDrivingForceFullKn = 6;    // placeholder
 constexpr float kSteeringFullDeg = 500;     // lock to lock +/-500 deg

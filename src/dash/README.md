@@ -77,6 +77,12 @@ dash applies its own pressure formula and position mapping (see Screen).
   while it was polled, and Hybrid Control for about 6 s after READY off.
 - Bus errors are recovered by `xa50_diag`, which reinstalls the TWAI driver;
   if they last 10 s, the ESP32 restarts.
+- Also read for the regen/friction split (drive analysis, not drawn yet):
+  the brake module's regen request and operation (`22 10 54`/`55`, Nm,
+  probably at the wheels), regenerative cooperation (`22 10 2D` bit 78),
+  vehicle speed (`22 10 23`), vehicle acceleration (`22 15 EC`), and master
+  cylinder control torque (`22 10 67`, possibly the total braking demand).
+  With these, 17 fast reads: about 138 reads/s, a cycle of about 130 ms.
 - Measured on the car (2026-11-15): about 129 reads/s, a fast cycle of about
   100 ms (every fast signal about 10 times a second), no timeouts or busy
   replies over 4000 reads. With the VSC/ABS read (13 fast reads): about 124
@@ -87,9 +93,14 @@ dash applies its own pressure formula and position mapping (see Screen).
 The preview's layout: RPM bar along the top; oil pressure, engine RPM, and
 injection mode; MG1, MG2, and MGR (rear motor) rows (RPM, a split bar,
 torque); pedal bars at the edges (fill = what the car does: regen green and
-friction white for the brake, driving force blue for the accelerator; magenta
-tick = the driver's pedal); wheels with friction pressure and VSC/ABS; tire
-pressures; steering along the bottom.
+friction orange for the brake, driving force orange for the accelerator;
+magenta tick = the driver's pedal); wheels like the brake bar (the axle's
+regen green from the bottom, friction pressure orange above) with VSC/ABS;
+tire pressures; steering along the bottom.
+
+Palette: green = energy recovered, blue = battery power used, orange = force
+at the wheels (friction braking, driving force), white = readings (text, RPM,
+steering), magenta = the driver's input, yellow/red = VSC/ABS.
 
 - Motor bars: the left half is |RPM| and grows left from the centre towards
   the RPM number, the right half is |torque| and grows right towards the
@@ -102,7 +113,7 @@ pressures; steering along the bottom.
   fast signal the RPM shows `NO DATA`; while the controller cannot send it
   shows `BUS ERROR`.
 - Scales are in `view.hpp`. Measured: RPM 6000 (red from 5700), pedal 58 mm,
-  friction 10 MPa, steering +/-500 deg. Placeholders until the drive: regen
+  friction 9 MPa (pedal floored at a stop), steering +/-500 deg. Placeholders until the drive: regen
   200 Nm, driving force 6 kN, MG1 100 Nm. Tire pressure: `psi = raw / 4 - 7`
   (1.72 kPa per count), which matches the car's cluster at 9 of 10 readings
   and a published formula; position codes 1 FL and 2 FR confirmed by

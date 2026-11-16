@@ -94,6 +94,14 @@ Model build(uint32_t now) {
     if (std::fabs(kw) >= kFlowMinKw) motor.flow = kw > 0 ? Flow::kConsuming : Flow::kGenerating;
   }
 
+  // Regen acts per axle: the front motor on the front wheels, the rear
+  // motor on the rear ones.
+  const Number front_regen = fraction(
+      Number{regen_front.valid, std::fabs(regen_front.value)}, kRegenFullNm);
+  const Number rear_regen = fraction(
+      Number{regen_rear.valid, std::fabs(regen_rear.value)}, kRegenFullNm);
+  m.wheel_regen[kFl] = m.wheel_regen[kFr] = front_regen;
+  m.wheel_regen[kRl] = m.wheel_regen[kRr] = rear_regen;
   m.wheel_friction[kFl] = fraction(number(profile::kWheelFlMpa, now), kFrictionFullMpa);
   m.wheel_friction[kFr] = fraction(number(profile::kWheelFrMpa, now), kFrictionFullMpa);
   m.wheel_friction[kRl] = fraction(number(profile::kWheelRlMpa, now), kFrictionFullMpa);
