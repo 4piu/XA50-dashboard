@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# CAD files are stored byte for byte.
+*.step -text
+*.f3d binary
