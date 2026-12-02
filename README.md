@@ -13,6 +13,14 @@ on the dash that reads live data from the car through the OBD-II port.
 
 ## What it shows
 
+![A stop and pull-away, replayed from a drive log](images/dash-demo.gif)
+
+*A stop and pull-away replayed from a real drive log: coasting with the
+engine off, regenerative braking (green) handing over to friction braking
+(orange) just before the stop, then pulling away on electric power (blue)
+until the engine starts. Drawn by [`tools/mock-gif.py`](tools/mock-gif.py),
+an approximate re-creation of the screen, not a recording of it.*
+
 - **Engine:** RPM (bar across the top and number), oil pressure, and
   injection mode (port, direct, or off).
 - **Motor-generators:** MG1, MG2, and the rear motor (MGR), each with RPM,
@@ -75,7 +83,7 @@ the SD card logs, and how the code is organised.
 | [`components/xa50_diag`](components/xa50_diag/README.md) | Diagnostic sessions and reads over the ESP32's CAN controller |
 | `components/xa50_board` | Pins and display setup for the ESP32-3248S035C |
 | [`profile/selection.csv`](profile/selection.csv) | The signals the dash reads |
-| [`tools`](tools) | Profile generator and SD log checker |
+| [`tools`](tools) | Profile generator, SD log checker, and the GIF renderer |
 | [`3d models`](3d%20models) | Dash and power box cases (Fusion 360 and STEP) |
 | [`docs`](docs) | Build notes and development notes |
 | [`src/display-bringup`](src/display-bringup/README.md) | Early hardware test program |

@@ -8,20 +8,19 @@ to work out the details for their own car and parts.
 ## Overview
 
 ```text
-                     OBD-II port
-         battery + ground | | CAN-H / CAN-L
-                          | |
-   +----------------------v-|---------+
-   | power box                        |
-   |  low-voltage cutoff (relay)      |
-   |  12 V -> 5 V converter           |-----> dashcam (5 V)
-   +----------------------|-|---------+
-                    5 V   | | CAN
-   +----------------------v-v---------+
-   | dash                             |
-   |  ESP32 display board <- CAN transceiver
-   |  microSD card, speaker, toggle switch
-   +----------------------------------+
+                        OBD-II port
+          12 V + ground  |        | CAN-H / CAN-L
+   +---------------------v--------|--------------+
+   | power box                    |              |
+   |  low-voltage cutoff (relay)  |              |
+   |  12 V -> 5 V converter ------|--------------+---> dashcam (5 V)
+   +--------|-------^-------|-----|--------------+
+       12 V |  12 V |   5 V |     | CAN       (one cable)
+   +--------v-------|-------v-----v--------------+
+   | dash   toggle switch                        |
+   |        ESP32 display board <- CAN transceiver
+   |        microSD card, speaker, status LED    |
+   +---------------------------------------------+
 ```
 
 Two 3D-printed boxes: a power box that plugs into the OBD-II port under the
@@ -35,7 +34,7 @@ dash, and the dash itself on top of the instrument panel, joined by one cable.
 | SN65HVD230 ("VP230") CAN transceiver module | Connects the ESP32's CAN controller to the car's CAN bus | 3.3 V part. Its 120 ohm termination resistor is removed: the car's bus is already terminated. |
 | 12 V to 5 V buck converter, 5 A, potted | Power for the dash and the dashcam | Far more than needed: the dash and a two-channel dashcam need only a few watts. |
 | Low-voltage protection board with relay and display | Disconnects the load when the 12 V supply falls too low | Adjustable cut-off and reconnect voltages; see [Power](#power). |
-| Toggle switch | Turns the supply on and off | Mounted on the side of the dash case. |
+| Toggle switch | Turns the supply on and off | On the side of the dash case, with its own 2-pin connector. It switches the 12 V from the OBD-II port to the protection board. |
 | 2 W 8 ohm speaker, 28 mm | Sound | Fitted but not used by the dashboard software yet. |
 | 2x8 cm prototyping board, XH2.54 connectors | Wiring inside the cases | Plug-in connections so the boxes can be taken apart. |
 | OBD-II plug with cable | Power and CAN from the car | |
@@ -60,9 +59,10 @@ exports:
 
 ## Connections
 
-- **Power:** the OBD-II port's always-on battery supply and ground feed the
-  power box. The protection board passes the 12 V supply to the 5 V
-  converter, which feeds both the dash and the dashcam.
+- **Power:** the OBD-II port's always-on 12 V supply runs to the toggle
+  switch on the dash case and back to the protection board in the power box,
+  which passes it on to the 5 V converter. The converter feeds both the dash
+  and the dashcam.
 - **Ground:** one common ground runs from the OBD-II port through the
   converter to the display board and the transceiver. The converter is
   non-isolated, so its input and output grounds are the same.
