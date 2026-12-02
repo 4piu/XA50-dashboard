@@ -1,5 +1,8 @@
 # Controller, display, CAN, and touch notes
 
+> Development notes from bringing up the display board (display speed, touch,
+> CAN pins, LED). For the finished build, see [Build notes](build.md).
+
 ## Current direction
 
 The first embedded implementation candidate is an ESP32 display board. The existing ESP32-3248S035C with ESP32-D0WDQ6, ST7796 480x320 LCD, GT911 capacitive touch, micro-SD, CH340C, 8002A audio amplifier, Wi-Fi, and Bluetooth is retained as a development fixture. A newer USB-C board is preferred for the installed dashboard; its exact MCU, schematic, exposed pins, display bus, touch interrupt, and power behavior must be verified before freezing the carrier design.

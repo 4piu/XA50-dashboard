@@ -4,10 +4,9 @@ The XA50 secondary dash on the ESP32-3248S035C (ESP-IDF 5.5, LovyanGFX). It
 reads the signals in [`profile/selection.csv`](../../profile/selection.csv)
 over diagnostic requests and shows them.
 
-Status: step 2 of the build. Acquisition, the store, and the generated profile
-run on the car; the screen draws the designed layout (the 480x320 preview) with
-placeholder scales where the drive has not given them yet. A demo mode plays
-the preview's scenarios for bench checks.
+In daily use on the car. Some bar scales are still placeholders until measured
+on a drive (see Screen below). A demo mode plays made-up scenarios for bench
+checks. For the hardware, see the [build notes](../../docs/build.md).
 
 ## Build and flash
 

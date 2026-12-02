@@ -25,3 +25,6 @@ scratch/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Product listing images used as a local parts reference; not ours to publish.
+images/*.avif

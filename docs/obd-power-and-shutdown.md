@@ -1,5 +1,10 @@
 # OBD power, wake, and controlled shutdown
 
+> Design notes written before the prototype was built. The prototype uses a
+> simpler supply (a low-voltage cutoff board, a 5 V converter, and a manual
+> switch); see [Build notes: Power](build.md#power). These notes remain the
+> starting point for a next version with ACC wake and a power hold.
+
 ## Requirements
 
 The dashboard should draw power and CAN from a custom OBD-II cable. This installation also has access to the aftermarket head unit's ACC/amplifier-remote signal, which is the preferred wake and shutdown indication. At the diagnostic connector, the relevant standard pins are:
